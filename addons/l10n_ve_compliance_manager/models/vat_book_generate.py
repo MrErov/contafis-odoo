@@ -55,7 +55,7 @@ class VatBookGenerate(models.Model):
 
         domain = [
             ('company_id', '=', self.company_id.id),
-            ('state', '!=', 'cancel'),
+            ('state', '=', 'posted'),
             ('move_type', 'in', ['in_invoice', 'in_refund', 'out_invoice', 'out_refund']),
         ]
 

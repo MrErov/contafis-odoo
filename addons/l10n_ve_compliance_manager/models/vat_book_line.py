@@ -210,7 +210,8 @@ class VatBookLine(models.Model):
     def _get_operation_code(self, rate_type: str, book_type: str) -> str:
         """
         Retorna código SENIAT según rate_type y book_type.
-        rate_type: 'import', 'general', 'reduced', 'no_credit', 'not_subject', 'non_contrib'
+        rate_type: 'import', 'general', 'reduced', 'additional', 'no_credit',
+                   'not_subject', 'exempt', 'non_contrib'
         book_type: 'purchase', 'sale'
         """
         if book_type == 'purchase':
@@ -220,12 +221,18 @@ class VatBookLine(models.Model):
                 return '33'
             elif rate_type == 'reduced':
                 return '333'
-            else:  # no_credit, not_subject
+            elif rate_type == 'additional':
+                return '332'
+            else:  # no_credit, not_subject, exempt, non_contrib
                 return '30'
         else:  # sale
             if rate_type in ('general', 'non_contrib'):
                 return '42'
-            else:  # not_subject, not_taxed
+            elif rate_type == 'reduced':
+                return '443'
+            elif rate_type == 'additional':
+                return '442'
+            else:  # import, no_credit, not_subject, exempt
                 return '40'
 
     _unique_line = models.Constraint(
@@ -283,8 +290,8 @@ class VatBookLine(models.Model):
     def _get_tax_operation_code(self, tax, book_type):
         """Código de operación SENIAT para un impuesto."""
         if tax.l10n_ve_tax_type in (
-            'general', 'reduced', 'no_credit', 'not_subject', 'exempt',
-            'non_contrib', 'import',
+            'general', 'reduced', 'additional', 'no_credit', 'not_subject',
+            'exempt', 'non_contrib', 'import',
         ):
             return self._get_operation_code(tax.l10n_ve_tax_type, book_type)
         return self._get_operation_code_for_rate(tax.amount, book_type)

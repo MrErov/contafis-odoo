@@ -385,3 +385,154 @@ class TestVatReturn(TaxGroupMixin, TransactionCase):
         self.assertNotIn('Otros créditos', arch)  # old concept for item_70
         self.assertNotIn('Excedente a favor', arch)  # old concept for item_22
         self.assertNotIn('Excedente arrastre', arch)  # old concept for item_20
+
+    def test_purchase_reduced_8_items(self):
+        """T-03 (AC-2): Compra con l10n_ve_tax_type='reduced' llena item_333, item_343 y totales."""
+        tax_reduced = self.env['account.tax'].create({
+            'name': 'IVA Reducido 8% Real',
+            'amount': 8.0,
+            'type_tax_use': 'purchase',
+            'amount_type': 'percent',
+            'l10n_ve_tax_type': 'reduced',
+            'tax_group_id': self.tax_group.id,
+            'country_id': self.country.id,
+        })
+        in_inv = self._create_in_invoice(1000.0, [tax_reduced.id], '2026-08-12')
+        in_inv.action_post()
+
+        vbl = self.env['l10n.ve.vat.book.line'].search([
+            ('account_move_id', '=', in_inv.id),
+            ('source', '=', 'odoo_invoice'),
+        ])
+        self.assertEqual(len(vbl), 1)
+        self.assertEqual(vbl.operation_code, '333')
+        self.assertEqual(vbl.base_reduced, 1000.0)
+        self.assertEqual(vbl.vat_reduced, 80.0)
+
+        vat_return = self.env['l10n.ve.vat.return'].create({
+            'period_month': '2026-08',
+            'company_id': self.company.id,
+        })
+        vat_return.action_load_from_book()
+
+        self.assertEqual(vat_return.item_333, 1000.0)
+        self.assertEqual(vat_return.item_343, 80.0)
+        self.assertEqual(vat_return.item_35, 1000.0)
+        self.assertEqual(vat_return.item_36, 80.0)
+        self.assertEqual(vat_return.item_70, 80.0)
+        self.assertEqual(vat_return.item_71, 80.0)
+        self.assertEqual(vat_return.item_39, 80.0)
+        self.assertEqual(vat_return.item_49, 0.0)
+        self.assertEqual(vat_return.item_60, 80.0)
+
+    def test_sale_reduced_8_items(self):
+        """T-04 (AC-3): Venta con l10n_ve_tax_type='reduced' genera código 443 y llena item_443/453."""
+        tax_reduced_sale = self.env['account.tax'].create({
+            'name': 'IVA Venta Reducido 8% Real',
+            'amount': 8.0,
+            'type_tax_use': 'sale',
+            'amount_type': 'percent',
+            'l10n_ve_tax_type': 'reduced',
+            'tax_group_id': self.tax_group.id,
+            'country_id': self.country.id,
+        })
+        out_inv = self._create_out_invoice(1000.0, [tax_reduced_sale.id], '2026-08-14')
+        out_inv.action_post()
+
+        vbl = self.env['l10n.ve.vat.book.line'].search([
+            ('account_move_id', '=', out_inv.id),
+            ('source', '=', 'odoo_invoice'),
+        ])
+        self.assertEqual(len(vbl), 1)
+        self.assertEqual(vbl.operation_code, '443')
+        self.assertEqual(vbl.base_reduced, 1000.0)
+        self.assertEqual(vbl.vat_reduced, 80.0)
+
+        vat_return = self.env['l10n.ve.vat.return'].create({
+            'period_month': '2026-08',
+            'company_id': self.company.id,
+        })
+        vat_return.action_load_from_book()
+
+        self.assertEqual(vat_return.item_443, 1000.0)
+        self.assertEqual(vat_return.item_453, 80.0)
+        self.assertEqual(vat_return.item_46, 1000.0)
+        self.assertEqual(vat_return.item_47, 80.0)
+        self.assertEqual(vat_return.item_49, 80.0)
+
+    def test_excedente_cascade_and_empty_and_non_empty_reload(self):
+        """T-09 (AC-6): Cascada de excedente (subida y caída a 0) y recarga con libro vacío/lleno."""
+        ret_aug = self.env['l10n.ve.vat.return'].create({
+            'period_month': '2026-08',
+            'company_id': self.company.id,
+        })
+        ret_sep = self.env['l10n.ve.vat.return'].create({
+            'period_month': '2026-09',
+            'company_id': self.company.id,
+        })
+        ret_oct = self.env['l10n.ve.vat.return'].create({
+            'period_month': '2026-10',
+            'company_id': self.company.id,
+        })
+
+        # 1) Carga con libro lleno: excedente 320 en agosto -> cascada a sep y oct
+        in_inv = self._create_in_invoice(2000.0, [self.tax_iva_16.id], '2026-08-10')
+        in_inv.action_post()
+
+        res = ret_aug.action_load_from_book()
+        self.assertTrue(res)
+        self.assertEqual(ret_aug.state, 'loaded')
+        self.assertEqual(ret_aug.item_60, 320.0)
+        self.assertEqual(ret_sep.item_20, 320.0)
+        self.assertEqual(ret_sep.item_39, 320.0)
+        self.assertEqual(ret_sep.item_60, 320.0)
+        self.assertEqual(ret_oct.item_20, 320.0)
+        self.assertEqual(ret_oct.item_39, 320.0)
+        self.assertEqual(ret_oct.item_60, 320.0)
+
+        # 2) Recarga con libro vacío: resetea todos los item_* (incluidos item_20/48) y cascada a 0.0
+        self.env['l10n.ve.vat.book.line'].search([
+            ('period_month', '=', '2026-08'),
+            ('company_id', '=', self.company.id),
+        ]).unlink()
+        ret_aug.write({'item_20': 50.0, 'item_48': 10.0})
+
+        res_empty = ret_aug.action_load_from_book()
+        self.assertTrue(res_empty)
+        self.assertEqual(ret_aug.state, 'loaded')
+        self.assertEqual(ret_aug.item_20, 0.0)
+        self.assertEqual(ret_aug.item_48, 0.0)
+        self.assertEqual(ret_aug.item_33, 0.0)
+        self.assertEqual(ret_aug.item_34, 0.0)
+        self.assertEqual(ret_aug.item_60, 0.0)
+        self.assertEqual(ret_sep.item_20, 0.0)
+        self.assertEqual(ret_sep.item_39, 0.0)
+        self.assertEqual(ret_sep.item_60, 0.0)
+        self.assertEqual(ret_oct.item_20, 0.0)
+        self.assertEqual(ret_oct.item_39, 0.0)
+        self.assertEqual(ret_oct.item_60, 0.0)
+
+        # 3) action_calculate: sube excedente y luego cae a 0.0 en cascada
+        ret_aug.write({'item_33': 1000.0, 'item_34': 160.0})
+        ret_aug.action_calculate()
+        self.assertEqual(ret_aug.item_60, 160.0)
+        self.assertEqual(ret_sep.item_20, 160.0)
+        self.assertEqual(ret_oct.item_20, 160.0)
+
+        ret_aug.write({'item_43': 200.0})
+        ret_aug.action_calculate()
+        self.assertEqual(ret_aug.item_60, 0.0)
+        self.assertEqual(ret_aug.item_53, 40.0)
+        self.assertEqual(ret_sep.item_20, 0.0)
+        self.assertEqual(ret_sep.item_60, 0.0)
+        self.assertEqual(ret_oct.item_20, 0.0)
+        self.assertEqual(ret_oct.item_60, 0.0)
+
+        # 4) period_month inválido captura ValueError sin fallar
+        ret_bad = self.env['l10n.ve.vat.return'].create({
+            'period_month': 'invalid-period',
+            'company_id': self.company.id,
+            'item_34': 100.0,
+        })
+        ret_bad.action_calculate()
+        self.assertEqual(ret_bad.item_60, 100.0)

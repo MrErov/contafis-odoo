@@ -264,3 +264,75 @@ class TestVatBookGenerate(TaxGroupMixin, TransactionCase):
         rates = lines.mapped('operation_code')
         self.assertIn('33', rates)
         self.assertIn('333', rates)
+
+    def test_load_moves_excludes_draft_and_cancel(self):
+        """T-08 (AC-5): action_load_moves incluye solo posted del mes y excluye draft/cancel."""
+        in_posted = self._create_in_invoice(1000.0, [self.tax_iva_16.id], '2026-08-05')
+        in_posted.action_post()
+
+        in_refund = self.env['account.move'].create({
+            'move_type': 'in_refund',
+            'partner_id': self.partner.id,
+            'journal_id': self.journal_purchase.id,
+            'invoice_date': fields.Date.to_date('2026-08-06'),
+            'invoice_line_ids': [(0, 0, {
+                'name': 'NC Compra',
+                'quantity': 1,
+                'price_unit': 200.0,
+                'account_id': self.expense_account.id,
+                'tax_ids': [(6, 0, [self.tax_iva_16.id])],
+            })],
+        })
+        in_refund.action_post()
+
+        out_posted = self._create_out_invoice(1500.0, [self.tax_iva_16_sale.id], '2026-08-07')
+        out_posted.action_post()
+
+        out_refund = self.env['account.move'].create({
+            'move_type': 'out_refund',
+            'partner_id': self.customer.id,
+            'journal_id': self.journal_sale.id,
+            'invoice_date': fields.Date.to_date('2026-08-08'),
+            'invoice_line_ids': [(0, 0, {
+                'name': 'NC Venta',
+                'quantity': 1,
+                'price_unit': 300.0,
+                'account_id': self.income_account.id,
+                'tax_ids': [(6, 0, [self.tax_iva_16_sale.id])],
+            })],
+        })
+        out_refund.action_post()
+
+        in_draft = self._create_in_invoice(400.0, [self.tax_iva_16.id], '2026-08-10')
+        in_cancel = self._create_in_invoice(500.0, [self.tax_iva_16.id], '2026-08-11')
+        in_cancel.button_cancel()
+
+        out_other_month = self._create_out_invoice(600.0, [self.tax_iva_16_sale.id], '2026-09-01')
+        out_other_month.action_post()
+
+        wiz_both = self.env['l10n.ve.vat.book.generate'].create({
+            'period_month': '2026-08',
+            'company_id': self.company.id,
+            'book_type': 'both',
+        })
+        wiz_both.action_load_moves()
+        self.assertEqual(wiz_both.move_ids, in_posted | in_refund | out_posted | out_refund)
+        self.assertNotIn(in_draft, wiz_both.move_ids)
+        self.assertNotIn(in_cancel, wiz_both.move_ids)
+        self.assertNotIn(out_other_month, wiz_both.move_ids)
+
+        wiz_pur = self.env['l10n.ve.vat.book.generate'].create({
+            'period_month': '2026-08',
+            'company_id': self.company.id,
+            'book_type': 'purchase',
+        })
+        wiz_pur.action_load_moves()
+        self.assertEqual(wiz_pur.move_ids, in_posted | in_refund)
+
+        wiz_sal = self.env['l10n.ve.vat.book.generate'].create({
+            'period_month': '2026-08',
+            'company_id': self.company.id,
+            'book_type': 'sale',
+        })
+        wiz_sal.action_load_moves()
+        self.assertEqual(wiz_sal.move_ids, out_posted | out_refund)

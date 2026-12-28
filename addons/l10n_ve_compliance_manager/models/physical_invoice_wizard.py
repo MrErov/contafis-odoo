@@ -190,40 +190,28 @@ class PhysicalInvoiceWizard(models.TransientModel):
             ], limit=1)
 
     def _get_taxes_for_bases(self):
-        """Busca taxes por l10n_ve_tax_type según bases > 0."""
+        """Busca taxes por l10n_ve_tax_type según bases > 0 y valida que existan."""
         taxes = {}
-        if self.base_general > 0:
-            tax = self.env['account.tax'].search([
-                ('l10n_ve_tax_type', '=', 'general'),
-                ('type_tax_use', '=', 'purchase' if self.type == 'purchase' else 'sale'),
-                ('company_id', '=', self.company_id.id),
-            ], limit=1)
-            if tax:
-                taxes['general'] = tax.id
-        if self.base_reduced > 0:
-            tax = self.env['account.tax'].search([
-                ('l10n_ve_tax_type', '=', 'reduced'),
-                ('type_tax_use', '=', 'purchase' if self.type == 'purchase' else 'sale'),
-                ('company_id', '=', self.company_id.id),
-            ], limit=1)
-            if tax:
-                taxes['reduced'] = tax.id
-        if self.base_additional > 0:
-            tax = self.env['account.tax'].search([
-                ('l10n_ve_tax_type', '=', 'additional'),
-                ('type_tax_use', '=', 'purchase' if self.type == 'purchase' else 'sale'),
-                ('company_id', '=', self.company_id.id),
-            ], limit=1)
-            if tax:
-                taxes['additional'] = tax.id
-        if self.base_no_credit > 0:
-            tax = self.env['account.tax'].search([
-                ('l10n_ve_tax_type', '=', 'no_credit'),
-                ('type_tax_use', '=', 'purchase' if self.type == 'purchase' else 'sale'),
-                ('company_id', '=', self.company_id.id),
-            ], limit=1)
-            if tax:
-                taxes['no_credit'] = tax.id
+        tax_use = 'purchase' if self.type == 'purchase' else 'sale'
+        tax_specs = [
+            ('base_general', 'general', 'general 16%'),
+            ('base_reduced', 'reduced', 'reducido 8%'),
+            ('base_additional', 'additional', 'adicional'),
+            ('base_no_credit', 'no_credit', 'sin crédito fiscal'),
+        ]
+        for field_name, tax_key, label in tax_specs:
+            if getattr(self, field_name) > 0:
+                tax = self.env['account.tax'].search([
+                    ('l10n_ve_tax_type', '=', tax_key),
+                    ('type_tax_use', '=', tax_use),
+                    ('company_id', '=', self.company_id.id),
+                ], limit=1)
+                if not tax:
+                    raise ValidationError(
+                        _('Falta el impuesto de IVA %s para la compañía %s')
+                        % (label, self.company_id.name)
+                    )
+                taxes[tax_key] = tax.id
         return taxes
 
     def _build_move_lines_from_bases(self):
@@ -239,54 +227,21 @@ class PhysicalInvoiceWizard(models.TransientModel):
 
         lines = []
 
-        # Helper para agregar línea base + tax
-        def add_base_line(base_amount, tax_key):
-            if base_amount <= 0 or tax_key not in taxes:
-                return
-            lines.append((0, 0, {
-                'name': self.concept or 'Factura física',
-                'account_id': account.id,
-                'quantity': 1.0,
-                'price_unit': base_amount,  # Base sin IVA
-                'tax_ids': [(6, 0, [taxes[tax_key]])],
-            }))
-
-        # Línea por cada base > 0 con su tax
-        if self.base_general > 0 and 'general' in taxes:
-            lines.append((0, 0, {
-                'name': self.concept or 'Factura física',
-                'account_id': account.id,
-                'quantity': 1.0,
-                'price_unit': self.base_general,
-                'tax_ids': [(6, 0, [taxes['general']])],
-            }))
-
-        if self.base_reduced > 0 and 'reduced' in taxes:
-            lines.append((0, 0, {
-                'name': self.concept or 'Factura física',
-                'account_id': account.id,
-                'quantity': 1.0,
-                'price_unit': self.base_reduced,
-                'tax_ids': [(6, 0, [taxes['reduced']])],
-            }))
-
-        if self.base_additional > 0 and 'additional' in taxes:
-            lines.append((0, 0, {
-                'name': self.concept or 'Factura física',
-                'account_id': account.id,
-                'quantity': 1.0,
-                'price_unit': self.base_additional,
-                'tax_ids': [(6, 0, [taxes['additional']])],
-            }))
-
-        if self.base_no_credit > 0 and 'no_credit' in taxes:
-            lines.append((0, 0, {
-                'name': self.concept or 'Factura física',
-                'account_id': account.id,
-                'quantity': 1.0,
-                'price_unit': self.base_no_credit,
-                'tax_ids': [(6, 0, [taxes['no_credit']])],
-            }))
+        for field_name, tax_key in [
+            ('base_general', 'general'),
+            ('base_reduced', 'reduced'),
+            ('base_additional', 'additional'),
+            ('base_no_credit', 'no_credit'),
+        ]:
+            base_val = getattr(self, field_name)
+            if base_val > 0:
+                lines.append((0, 0, {
+                    'name': self.concept or 'Factura física',
+                    'account_id': account.id,
+                    'quantity': 1.0,
+                    'price_unit': base_val,
+                    'tax_ids': [(6, 0, [taxes[tax_key]])],
+                }))
 
         # Bases sin IVA (sin tax_ids)
         for base_field in ['base_not_subject', 'base_not_taxed']:
@@ -299,11 +254,6 @@ class PhysicalInvoiceWizard(models.TransientModel):
                     'price_unit': base_val,
                     'tax_ids': [(5, 0, 0)],
                 }))
-
-        # Línea de CxP/CxC - Odoo la calcula automáticamente al postear
-        # basándose en partner_id y move_type
-        # No necesitamos añadirla manualmente, Odoo la genera al postear
-        # basándose en partner_id y move_type
 
         return lines
 
@@ -324,6 +274,9 @@ class PhysicalInvoiceWizard(models.TransientModel):
         if any(b < 0 for b in [self.base_general, self.base_reduced, self.base_additional,
                                 self.base_not_subject, self.base_not_taxed, self.base_no_credit]):
             raise ValidationError(_('Las bases no pueden ser negativas'))
+
+        if (self.retention_vat or 0.0) < 0:
+            raise ValidationError(_('El monto de IVA retenido no puede ser negativo.'))
 
         # Validar RIF
         if not self._validate_rif_module_11(self.partner_vat):
@@ -396,6 +349,7 @@ class PhysicalInvoiceWizard(models.TransientModel):
             'move_type': move_type,
             'partner_id': partner.id,
             'company_id': self.company_id.id,
+            'currency_id': self.currency_id.id,
             'journal_id': journal.id,
             'invoice_date': self.invoice_date,
             'invoice_date_due': self.invoice_date_due,
@@ -408,6 +362,22 @@ class PhysicalInvoiceWizard(models.TransientModel):
             'l10n_ve_invoice_number': self.invoice_number,
             'l10n_ve_control_number': self.control_number,
         })
+
+        # Crear retención de IVA antes de action_post() para que _generate_vat_book_line() la lea
+        if self.type == 'purchase' and (self.retention_vat or 0.0) > 0:
+            ret_vals = {
+                'amount': self.retention_vat,
+                'currency_id': self.currency_id.id,
+                'invoice_id': move.id,
+                'partner_id': partner.id,
+                'date': self.invoice_date,
+                'company_id': self.company_id.id,
+                'state': 'posted',
+            }
+            ret_num = (self.retention_number or '').strip()
+            if ret_num:
+                ret_vals['name'] = ret_num
+            self.env['l10n.retention'].with_company(self.company_id).create(ret_vals)
 
         # Postear
         move.action_post()

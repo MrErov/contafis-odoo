@@ -91,3 +91,4 @@ pnpm-debug.log*
 
 # === Poseidon Agent (estado local, historias y trazas) ===
 .poseidon/
+config.yaml

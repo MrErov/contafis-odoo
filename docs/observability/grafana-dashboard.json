@@ -1,0 +1,153 @@
+{
+  "title": "Poseidon Observability",
+  "uid": "poseidon-observability",
+  "timezone": "utc",
+  "__inputs": [
+    {
+      "name": "DS_PROMETHEUS",
+      "label": "Prometheus",
+      "type": "datasource",
+      "pluginId": "prometheus",
+      "pluginName": "Prometheus"
+    }
+  ],
+  "panels": [
+    {
+      "id": "phase_duration",
+      "title": "Phase Duration",
+      "type": "graph",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum by (le, phase_id) (poseidon_phase_duration_seconds_bucket))",
+          "legendFormat": "p95 {{phase_id}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": "first_attempt_success",
+      "title": "First Attempt Success Rate",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "expr": "(sum(poseidon_first_attempt_successes_total) / clamp_min(sum(poseidon_first_attempt_runs_total), 1e-9)) or vector(0)",
+          "legendFormat": "success",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": "retries_resumes",
+      "title": "Retries & Resumes",
+      "type": "graph",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "expr": "sum by (phase_id) (poseidon_retries_resumes_total) or vector(0)",
+          "legendFormat": "{{phase_id}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": "illegal_transitions_blocked",
+      "title": "Illegal Transitions Blocked",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "expr": "sum(poseidon_illegal_transitions_blocked_total) or vector(0)",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": "invalid_artifacts_rejected",
+      "title": "Invalid Artifacts Rejected",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "expr": "sum(poseidon_invalid_artifacts_rejected_total) or vector(0)",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": "provider_fatal_errors",
+      "title": "Provider Fatal Errors & Detection Time",
+      "type": "graph",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "expr": "sum(poseidon_provider_fatal_errors_total) or vector(0)",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": "human_overrides",
+      "title": "Human Overrides",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "expr": "sum(poseidon_human_overrides_total) or vector(0)",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": "tokens_cost",
+      "title": "Tokens & Cost",
+      "type": "graph",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "expr": "sum by (kind) (poseidon_tokens_total) or vector(0)",
+          "legendFormat": "{{kind}} tokens",
+          "refId": "A"
+        },
+        {
+          "expr": "sum(poseidon_cost_usd_total) or vector(0)",
+          "legendFormat": "cost USD",
+          "refId": "B"
+        }
+      ]
+    }
+  ],
+  "schemaVersion": 16,
+  "version": 1,
+  "editable": true,
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "refresh": "30s"
+}

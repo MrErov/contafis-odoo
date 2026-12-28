@@ -651,3 +651,163 @@ class TestPhysicalInvoiceWizard(TaxGroupMixin, TransactionCase):
         # Debe crear un partner nuevo, no usar el de company_b
         self.assertNotEqual(move2.partner_id.company_id, company_b)
         self.assertEqual(move2.partner_id.name, 'Nuevo Prov Auto')
+
+    def test_currency_tax_validation_and_retention(self):
+        """T-10 (AC-7): Moneda en move/libro/retención, validación de impuestos faltantes y creación de retención."""
+        # Seleccionar una moneda distinta a la de la compañía
+        alt_currency = self.env['res.currency'].with_context(active_test=False).search([
+            ('id', '!=', self.company.currency_id.id),
+            ('name', 'in', ('USD', 'EUR')),
+        ], limit=1)
+        if not alt_currency.active:
+            alt_currency.active = True
+
+        # 1) Compra en moneda alterna con retención > 0 y número explícito
+        wiz_ret = self.env['l10n.ve.physical.invoice.wizard'].create({
+            'type': 'purchase',
+            'company_id': self.company.id,
+            'partner_vat': 'J-31527189-4',
+            'invoice_number': 'FAC-CURR-001',
+            'control_number': 'CTRL-CURR-001',
+            'invoice_date': '2026-08-15',
+            'currency_id': alt_currency.id,
+            'base_general': 1000.0,
+            'retention_vat': 120.0,
+            'retention_number': '  RET-MANUAL-001  ',
+        })
+        action = wiz_ret.action_create_and_post()
+        move = self.env['account.move'].browse(action['res_id'])
+        self.assertEqual(move.currency_id, alt_currency)
+        self.assertEqual(len(move.retention_ids), 1)
+        ret = move.retention_ids
+        self.assertEqual(ret.state, 'posted')
+        self.assertEqual(ret.amount, 120.0)
+        self.assertEqual(ret.currency_id, alt_currency)
+        self.assertEqual(ret.name, 'RET-MANUAL-001')
+        self.assertEqual(ret.partner_id, self.partner)
+        self.assertEqual(ret.company_id, self.company)
+
+        vbl = self.env['l10n.ve.vat.book.line'].search([
+            ('account_move_id', '=', move.id),
+            ('source', '=', 'odoo_invoice'),
+        ])
+        self.assertEqual(len(vbl), 1)
+        self.assertEqual(vbl.base_general, 1000.0)
+        self.assertEqual(vbl.vat_general, 160.0)
+        self.assertEqual(vbl.total_with_vat, 1160.0)
+        self.assertEqual(vbl.retention_number, 'RET-MANUAL-001')
+        self.assertEqual(vbl.vat_retained, 120.0)
+
+        # 2) Compra con retention_vat > 0 y retention_number vacío -> usa secuencia l10n.retention
+        wiz_seq = self.env['l10n.ve.physical.invoice.wizard'].create({
+            'type': 'purchase',
+            'company_id': self.company.id,
+            'partner_vat': 'J-31527189-4',
+            'invoice_number': 'FAC-CURR-002',
+            'control_number': 'CTRL-CURR-002',
+            'invoice_date': '2026-08-16',
+            'currency_id': alt_currency.id,
+            'base_general': 500.0,
+            'retention_vat': 60.0,
+            'retention_number': '   ',
+        })
+        move_seq = self.env['account.move'].browse(wiz_seq.action_create_and_post()['res_id'])
+        self.assertEqual(len(move_seq.retention_ids), 1)
+        self.assertTrue(move_seq.retention_ids.name)
+        vbl_seq = self.env['l10n.ve.vat.book.line'].search([
+            ('account_move_id', '=', move_seq.id),
+            ('source', '=', 'odoo_invoice'),
+        ])
+        self.assertEqual(vbl_seq.retention_number, move_seq.retention_ids.name)
+        self.assertEqual(vbl_seq.vat_retained, 60.0)
+
+        # 3) Venta con retention_vat > 0 o compra con retention_vat == 0 -> NO crea retención
+        wiz_sale = self.env['l10n.ve.physical.invoice.wizard'].create({
+            'type': 'sale',
+            'company_id': self.company.id,
+            'partner_vat': 'J-31527189-4',
+            'invoice_number': 'FAC-SALE-RET-001',
+            'control_number': 'CTRL-SALE-RET-001',
+            'invoice_date': '2026-08-17',
+            'currency_id': alt_currency.id,
+            'base_general': 500.0,
+            'retention_vat': 60.0,
+        })
+        move_sale = self.env['account.move'].browse(wiz_sale.action_create_and_post()['res_id'])
+        self.assertFalse(move_sale.retention_ids)
+
+        wiz_zero = self.env['l10n.ve.physical.invoice.wizard'].create({
+            'type': 'purchase',
+            'company_id': self.company.id,
+            'partner_vat': 'J-31527189-4',
+            'invoice_number': 'FAC-ZERO-RET-001',
+            'control_number': 'CTRL-ZERO-RET-001',
+            'invoice_date': '2026-08-17',
+            'currency_id': alt_currency.id,
+            'base_general': 500.0,
+            'retention_vat': 0.0,
+        })
+        move_zero = self.env['account.move'].browse(wiz_zero.action_create_and_post()['res_id'])
+        self.assertFalse(move_zero.retention_ids)
+
+        # 4) retention_vat < 0 -> ValidationError
+        wiz_neg = self.env['l10n.ve.physical.invoice.wizard'].create({
+            'type': 'purchase',
+            'company_id': self.company.id,
+            'partner_vat': 'J-31527189-4',
+            'invoice_number': 'FAC-NEG-001',
+            'control_number': 'CTRL-NEG-001',
+            'invoice_date': '2026-08-17',
+            'currency_id': alt_currency.id,
+            'base_general': 500.0,
+            'retention_vat': -10.0,
+        })
+        with self.assertRaises(ValidationError):
+            wiz_neg.action_create_and_post()
+
+        # 5) Falta de impuesto de IVA -> ValidationError con mensaje exacto y orden de prioridad
+        self.env['account.tax'].search([
+            ('l10n_ve_tax_type', '=', 'reduced'),
+            ('type_tax_use', '=', 'purchase'),
+            ('company_id', '=', self.company.id),
+        ]).write({'active': False})
+        wiz_missing_red = self.env['l10n.ve.physical.invoice.wizard'].create({
+            'type': 'purchase',
+            'company_id': self.company.id,
+            'partner_vat': 'J-31527189-4',
+            'invoice_number': 'FAC-MISS-001',
+            'control_number': 'CTRL-MISS-001',
+            'invoice_date': '2026-08-17',
+            'currency_id': alt_currency.id,
+            'base_reduced': 100.0,
+        })
+        with self.assertRaises(ValidationError) as ctx_red:
+            wiz_missing_red.action_create_and_post()
+        self.assertEqual(
+            str(ctx_red.exception),
+            f"Falta el impuesto de IVA reducido 8% para la compañía {self.company.name}",
+        )
+
+        # Si faltan general y reduced, reporta general 16% primero
+        self.env['account.tax'].search([
+            ('l10n_ve_tax_type', '=', 'general'),
+            ('type_tax_use', '=', 'purchase'),
+            ('company_id', '=', self.company.id),
+        ]).write({'active': False})
+        wiz_missing_both = self.env['l10n.ve.physical.invoice.wizard'].create({
+            'type': 'purchase',
+            'company_id': self.company.id,
+            'partner_vat': 'J-31527189-4',
+            'invoice_number': 'FAC-MISS-002',
+            'control_number': 'CTRL-MISS-002',
+            'invoice_date': '2026-08-17',
+            'currency_id': alt_currency.id,
+            'base_general': 100.0,
+            'base_reduced': 100.0,
+        })
+        with self.assertRaises(ValidationError) as ctx_both:
+            wiz_missing_both.action_create_and_post()
+        self.assertEqual(
+            str(ctx_both.exception),
+            f"Falta el impuesto de IVA general 16% para la compañía {self.company.name}",
+        )

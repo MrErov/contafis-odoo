@@ -117,13 +117,15 @@ class VatReturn(models.Model):
         ]
         lines = BookLine.search(domain)
 
-        if not lines:
-            self.state = 'loaded'
-            return True
-
-        # Resetear items a 0 antes de cargar
+        # Resetear todos los items a 0 siempre antes de cargar (incl. libro vacío)
         item_fields = [f for f in self._fields if f.startswith('item_')]
         self.write({f: 0.0 for f in item_fields})
+
+        if not lines:
+            self._compute_aggregates()
+            self._compute_excedente_arrastre()
+            self.state = 'loaded'
+            return True
 
         # Agrupar por operation_code y book_type
         for line in lines:
@@ -159,7 +161,6 @@ class VatReturn(models.Model):
                     self.item_342 += sign * line.vat_general
                 elif op_code == '333':
                     self.item_333 += sign * line.base_reduced
-                elif op_code == '343':
                     self.item_343 += sign * line.vat_reduced
 
         # Retenciones: item_66 = IVA retenido por comprador (direction = by_buyer)
@@ -214,25 +215,26 @@ class VatReturn(models.Model):
         else:
             self.item_53 = 0.0
 
-        # Buscar return del mes siguiente y actualizar item_20
-        if self.item_60 > 0:
-            try:
-                year, month = map(int, self.period_month.split('-'))
-                if month == 12:
-                    next_period = f'{year + 1}-01'
-                else:
-                    next_period = f'{year}-{month + 1:02d}'
+        # Buscar return del mes siguiente y sincronizar item_20 (al subir o bajar a 0.0)
+        try:
+            year, month = map(int, (self.period_month or '').split('-'))
+        except ValueError:
+            return
 
-                next_return = self.search([
-                    ('company_id', '=', self.company_id.id),
-                    ('period_month', '=', next_period),
-                ], limit=1)
+        if month == 12:
+            next_period = f'{year + 1}-01'
+        else:
+            next_period = f'{year}-{month + 1:02d}'
 
-                if next_return:
-                    next_return.item_20 = self.item_60
-                    next_return._compute_excedente_arrastre()  # Recalcular en cascada
-            except Exception:
-                pass
+        next_return = self.env['l10n.ve.vat.return'].search([
+            ('company_id', '=', self.company_id.id),
+            ('period_month', '=', next_period),
+        ], limit=1)
+
+        if next_return and next_return.item_20 != self.item_60:
+            next_return.item_20 = self.item_60
+            next_return._compute_aggregates()
+            next_return._compute_excedente_arrastre()
 
     def action_calculate(self):
         """Recalcula todos los agregados y autoliquidación."""

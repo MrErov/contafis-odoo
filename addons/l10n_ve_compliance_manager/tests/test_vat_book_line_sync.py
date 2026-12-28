@@ -392,3 +392,305 @@ class TestVatBookLineSync(TaxGroupMixin, TransactionCase):
         action2 = move2.action_regenerate_vat_book_line()
         self.assertEqual(action2['tag'], 'display_notification')
         self.assertEqual(action2['params']['type'], 'success')
+
+    def test_operation_code_matrix(self):
+        """T-01 (AC-1): Verifica matrices completas de _get_operation_code y _get_operation_code_for_rate."""
+        BookLine = self.env['l10n.ve.vat.book.line']
+
+        purchase_expected = {
+            'import': '31',
+            'general': '33',
+            'reduced': '333',
+            'additional': '332',
+            'no_credit': '30',
+            'not_subject': '30',
+            'exempt': '30',
+            'non_contrib': '30',
+            'unknown': '30',
+        }
+        for rate_type, expected in purchase_expected.items():
+            self.assertEqual(
+                BookLine._get_operation_code(rate_type, 'purchase'),
+                expected,
+                f"purchase/{rate_type}",
+            )
+
+        sale_expected = {
+            'general': '42',
+            'non_contrib': '42',
+            'reduced': '443',
+            'additional': '442',
+            'import': '40',
+            'no_credit': '40',
+            'not_subject': '40',
+            'exempt': '40',
+            'unknown': '40',
+        }
+        for rate_type, expected in sale_expected.items():
+            self.assertEqual(
+                BookLine._get_operation_code(rate_type, 'sale'),
+                expected,
+                f"sale/{rate_type}",
+            )
+
+        for book_type, cases in (
+            ('purchase', [(16, '33'), (8, '333'), (25, '332'), (0, '30'), (-5, '30')]),
+            ('sale', [(16, '42'), (8, '443'), (25, '442'), (0, '40'), (-5, '40')]),
+        ):
+            for rate, expected in cases:
+                self.assertEqual(
+                    BookLine._get_operation_code_for_rate(rate, book_type),
+                    expected,
+                    f"{book_type}/rate={rate}",
+                )
+
+    def test_tax_operation_code_additional_parity(self):
+        """T-02 (AC-1): _get_tax_operation_code delega los 8 l10n_ve_tax_type y mantiene paridad por tasa."""
+        BookLine = self.env['l10n.ve.vat.book.line']
+        Tax = self.env['account.tax']
+
+        tax_types = (
+            'general', 'reduced', 'additional', 'no_credit',
+            'not_subject', 'exempt', 'non_contrib', 'import',
+        )
+        for ttype in tax_types:
+            tax = Tax.create({
+                'name': f'Test Tax {ttype}',
+                'amount_type': 'percent',
+                'amount': 16.0,
+                'l10n_ve_tax_type': ttype,
+                'type_tax_use': 'purchase',
+                'company_id': self.company.id,
+                'tax_group_id': self.tax_group.id,
+                'country_id': self.country.id,
+            })
+            for book_type in ('purchase', 'sale'):
+                self.assertEqual(
+                    BookLine._get_tax_operation_code(tax, book_type),
+                    BookLine._get_operation_code(ttype, book_type),
+                    f"delegation {ttype}/{book_type}",
+                )
+
+        # Fallback por tasa cuando l10n_ve_tax_type no está definido y paridad con rate_type
+        parity_cases = [
+            (16.0, 'general'),
+            (8.0, 'reduced'),
+            (25.0, 'additional'),
+            (0.0, 'not_taxed'),
+        ]
+        for amount, rate_type in parity_cases:
+            tax = Tax.create({
+                'name': f'Test Fallback {amount}',
+                'amount_type': 'percent',
+                'amount': amount,
+                'l10n_ve_tax_type': False,
+                'type_tax_use': 'purchase',
+                'company_id': self.company.id,
+                'tax_group_id': self.tax_group.id,
+                'country_id': self.country.id,
+            })
+            for book_type in ('purchase', 'sale'):
+                code = BookLine._get_tax_operation_code(tax, book_type)
+                self.assertEqual(
+                    code,
+                    BookLine._get_operation_code_for_rate(amount, book_type),
+                )
+                self.assertEqual(
+                    code,
+                    BookLine._get_operation_code(rate_type, book_type),
+                )
+
+    def test_refunds_auto_book_lines_and_view_button(self):
+        """T-06 (AC-4): Notas de crédito in_refund/out_refund generan líneas negativas y botón visible."""
+        account_income = self.env['account.account'].search([
+            ('account_type', '=', 'income'),
+            ('company_ids', 'in', [self.company.id]),
+        ], limit=1)
+        if not account_income:
+            account_income = self.env['account.account'].create({
+                'name': 'Ingresos Test', 'code': '410099', 'account_type': 'income',
+                'company_ids': [(6, 0, [self.company.id])],
+            })
+        account_receivable = self.env['account.account'].search([
+            ('account_type', '=', 'asset_receivable'),
+            ('company_ids', 'in', [self.company.id]),
+        ], limit=1)
+        if not account_receivable:
+            account_receivable = self.env['account.account'].create({
+                'name': 'CxC Test', 'code': '110099', 'account_type': 'asset_receivable',
+                'company_ids': [(6, 0, [self.company.id])],
+            })
+        self.partner.property_account_receivable_id = account_receivable
+
+        journal_sale = self.env['account.journal'].search([
+            ('type', '=', 'sale'),
+            ('company_id', '=', self.company.id),
+        ], limit=1)
+        if not journal_sale:
+            journal_sale = self.env['account.journal'].create({
+                'name': 'Ventas Test', 'code': 'SALTEST', 'type': 'sale',
+                'company_id': self.company.id,
+                'default_account_id': account_income.id,
+            })
+        tax_sale_16 = self.env['account.tax'].create({
+            'name': 'IVA Venta 16% Refund',
+            'amount_type': 'percent',
+            'amount': 16.0,
+            'l10n_ve_tax_type': 'general',
+            'type_tax_use': 'sale',
+            'company_id': self.company.id,
+            'tax_group_id': self.tax_group.id,
+            'country_id': self.country.id,
+        })
+
+        # 1) Compra in_refund con retención posted
+        in_refund = self.env['account.move'].create({
+            'move_type': 'in_refund',
+            'partner_id': self.partner.id,
+            'invoice_date': '2026-08-18',
+            'journal_id': self.journal.id,
+            'l10n_ve_control_number': 'CTRL-NC-PUR',
+            'line_ids': [
+                (0, 0, {
+                    'name': 'Devolución Compra',
+                    'account_id': self.account_expense.id,
+                    'price_unit': 1000.0,
+                    'quantity': 1.0,
+                    'tax_ids': [(6, 0, [self.tax_general.id])],
+                }),
+            ],
+        })
+        self.env['l10n.retention'].create({
+            'partner_id': self.partner.id,
+            'amount': 120.0,
+            'currency_id': self.company.currency_id.id,
+            'date': '2026-08-18',
+            'invoice_id': in_refund.id,
+            'state': 'posted',
+            'company_id': self.company.id,
+        })
+        in_refund.action_post()
+
+        vbl_in = self.env['l10n.ve.vat.book.line'].search([
+            ('account_move_id', '=', in_refund.id),
+            ('source', '=', 'odoo_invoice'),
+        ])
+        self.assertEqual(len(vbl_in), 1)
+        self.assertEqual(vbl_in.invoice_type, '03')
+        self.assertEqual(vbl_in.book_type, 'purchase')
+        self.assertEqual(vbl_in.base_general, -1000.0)
+        self.assertEqual(vbl_in.vat_general, -160.0)
+        self.assertEqual(vbl_in.total_with_vat, -1160.0)
+        self.assertEqual(vbl_in.vat_retained, -120.0)
+
+        # 2) Venta out_refund
+        out_refund = self.env['account.move'].create({
+            'move_type': 'out_refund',
+            'partner_id': self.partner.id,
+            'invoice_date': '2026-08-19',
+            'journal_id': journal_sale.id,
+            'l10n_ve_control_number': 'CTRL-NC-SAL',
+            'line_ids': [
+                (0, 0, {
+                    'name': 'Devolución Venta',
+                    'account_id': account_income.id,
+                    'price_unit': 500.0,
+                    'quantity': 1.0,
+                    'tax_ids': [(6, 0, [tax_sale_16.id])],
+                }),
+            ],
+        })
+        out_refund.action_post()
+
+        vbl_out = self.env['l10n.ve.vat.book.line'].search([
+            ('account_move_id', '=', out_refund.id),
+            ('source', '=', 'odoo_invoice'),
+        ])
+        self.assertEqual(len(vbl_out), 1)
+        self.assertEqual(vbl_out.invoice_type, '03')
+        self.assertEqual(vbl_out.book_type, 'sale')
+        self.assertEqual(vbl_out.base_general, -500.0)
+        self.assertEqual(vbl_out.vat_general, -80.0)
+        self.assertEqual(vbl_out.total_with_vat, -580.0)
+
+        # 3) Botón action_regenerate_vat_book_line en vista XML incluye los 4 move types
+        view = self.env.ref('l10n_ve_compliance_manager.view_account_move_form_l10n_ve_retention')
+        arch = view.arch or ''
+        self.assertIn("in_refund", arch)
+        self.assertIn("out_refund", arch)
+        self.assertIn("state != 'posted'", arch)
+
+    def test_generate_vat_book_line_company_isolation_and_non_ve_skip(self):
+        """T-07 (AC-4): _generate_vat_book_line() respeta compañía y omite compañías no-VE sin borrar/crear."""
+        us_country = self.env['res.country'].search([('code', '=', 'US')], limit=1)
+        if not us_country:
+            us_country = self.env['res.country'].create({'name': 'Estados Unidos', 'code': 'US'})
+
+        # Compañía no-VE: _generate_vat_book_line retorna None y no crea ni borra líneas existentes
+        self.company.account_fiscal_country_id = us_country
+        move_non_ve = self.env['account.move'].create({
+            'move_type': 'in_invoice',
+            'partner_id': self.partner.id,
+            'invoice_date': '2026-08-20',
+            'journal_id': self.journal.id,
+            'l10n_ve_control_number': 'CTRL-NONVE',
+            'line_ids': [
+                (0, 0, {
+                    'name': 'Servicio US',
+                    'account_id': self.account_expense.id,
+                    'price_unit': 200.0,
+                    'quantity': 1.0,
+                }),
+            ],
+        })
+        existing_line = self.env['l10n.ve.vat.book.line'].create({
+            'book_type': 'purchase',
+            'period_month': '2026-08',
+            'partner_id': self.partner.id,
+            'invoice_number': 'PRE-NONVE',
+            'control_number': 'CTRL-PRE-NONVE',
+            'operation_code': '30',
+            'base_not_taxed': 200.0,
+            'account_move_id': move_non_ve.id,
+            'source': 'odoo_invoice',
+            'company_id': self.company.id,
+        })
+
+        res = move_non_ve._generate_vat_book_line()
+        self.assertIsNone(res)
+        remaining = self.env['l10n.ve.vat.book.line'].search([
+            ('account_move_id', '=', move_non_ve.id),
+            ('source', '=', 'odoo_invoice'),
+        ])
+        self.assertEqual(remaining, existing_line, "En compañía no-VE no debe borrar ni crear líneas")
+
+        # Restaurar compañía principal a VE y probar aislamiento multi-compañía con with_company
+        self.company.account_fiscal_country_id = self.country
+        other_company = self.env['res.company'].sudo().create({
+            'name': 'Otra Compañía Test',
+            'country_id': us_country.id,
+        })
+        move_ve = self.env['account.move'].create({
+            'move_type': 'in_invoice',
+            'partner_id': self.partner.id,
+            'invoice_date': '2026-08-21',
+            'journal_id': self.journal.id,
+            'l10n_ve_control_number': 'CTRL-ISO-VE',
+            'line_ids': [
+                (0, 0, {
+                    'name': 'Producto VE',
+                    'account_id': self.account_expense.id,
+                    'price_unit': 300.0,
+                    'quantity': 1.0,
+                    'tax_ids': [(6, 0, [self.tax_general.id])],
+                }),
+            ],
+        })
+        # Invocar desde contexto de otra compañía
+        move_ve.with_company(other_company)._generate_vat_book_line()
+        vbl_ve = self.env['l10n.ve.vat.book.line'].search([
+            ('account_move_id', '=', move_ve.id),
+            ('source', '=', 'odoo_invoice'),
+        ])
+        self.assertEqual(len(vbl_ve), 1)
+        self.assertEqual(vbl_ve.company_id, self.company)

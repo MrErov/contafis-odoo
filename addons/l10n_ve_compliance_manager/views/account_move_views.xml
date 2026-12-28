@@ -14,7 +14,7 @@
                         type="object"
                         string="Regenerar Libro"
                         class="btn-secondary"
-                        invisible="state != 'posted' or move_type not in ['in_invoice','out_invoice']"/>
+                        invisible="state != 'posted' or move_type not in ['in_invoice','out_invoice','in_refund','out_refund']"/>
             </xpath>
             <xpath expr="//form/sheet/notebook" position="inside">
                 <page string="Retenciones" name="retentions">

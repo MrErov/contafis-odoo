@@ -552,3 +552,77 @@ class TestVatBookExport(TransactionCase):
         wizard = self.Wizard.with_context(default_book_type='purchase').create({})
 
         self.assertEqual(wizard.period_month, '2026-08')
+
+    def test_sale_export_reduced_and_general_columns(self):
+        """T-05 (AC-3): Export ventas usa base_reduced/vat_reduced para 443 y base_general/vat_general para 42/442."""
+        line_443 = self.VatBookLine.create({
+            'book_type': 'sale',
+            'period_month': '2026-08',
+            'partner_id': self.partner.id,
+            'invoice_number': 'FAC-443',
+            'control_number': 'CTRL-443',
+            'operation_code': '443',
+            'base_reduced': 500.0,
+            'vat_reduced': 40.0,
+            'total_with_vat': 540.0,
+            'company_id': self.company.id,
+        })
+        line_42 = self.VatBookLine.create({
+            'book_type': 'sale',
+            'period_month': '2026-08',
+            'partner_id': self.partner.id,
+            'invoice_number': 'FAC-42',
+            'control_number': 'CTRL-42',
+            'operation_code': '42',
+            'base_general': 1000.0,
+            'vat_general': 160.0,
+            'total_with_vat': 1160.0,
+            'company_id': self.company.id,
+        })
+        line_442 = self.VatBookLine.create({
+            'book_type': 'sale',
+            'period_month': '2026-08',
+            'partner_id': self.partner.id,
+            'invoice_number': 'FAC-442',
+            'control_number': 'CTRL-442',
+            'operation_code': '442',
+            'base_general': 200.0,
+            'vat_general': 50.0,
+            'total_with_vat': 250.0,
+            'company_id': self.company.id,
+        })
+        line_40 = self.VatBookLine.create({
+            'book_type': 'sale',
+            'period_month': '2026-08',
+            'partner_id': self.partner.id,
+            'invoice_number': 'FAC-40',
+            'control_number': 'CTRL-40',
+            'operation_code': '40',
+            'base_not_subject': 100.0,
+            'total_with_vat': 100.0,
+            'company_id': self.company.id,
+        })
+
+        wizard = self.Wizard.create({
+            'period_month': '2026-08',
+            'company_id': self.company.id,
+            'book_type': 'sale',
+        })
+
+        self.assertEqual(wizard._get_sale_cell_value(line_443, 'Base Imponible (Contrib)'), 500.0)
+        self.assertEqual(wizard._get_sale_cell_value(line_443, 'Impuesto IVA (Contrib)'), 40.0)
+        self.assertEqual(wizard._get_sale_cell_value(line_42, 'Base Imponible (Contrib)'), 1000.0)
+        self.assertEqual(wizard._get_sale_cell_value(line_42, 'Impuesto IVA (Contrib)'), 160.0)
+        self.assertEqual(wizard._get_sale_cell_value(line_442, 'Base Imponible (Contrib)'), 200.0)
+        self.assertEqual(wizard._get_sale_cell_value(line_442, 'Impuesto IVA (Contrib)'), 50.0)
+        self.assertEqual(wizard._get_sale_cell_value(line_40, 'Base Imponible (Contrib)'), 0.0)
+        self.assertEqual(wizard._get_sale_cell_value(line_40, 'Impuesto IVA (Contrib)'), 0.0)
+
+        wizard.action_export_xlsx()
+        xlsx = base64.b64decode(wizard.template_file)
+        wb, ws = self._read_xlsx(xlsx)
+        headers = [ws.cell(row=4, column=c).value for c in range(1, ws.max_column + 1)]
+        self.assertEqual(headers, wizard._get_export_headers('sale'))
+        total_row = ws.max_row
+        self.assertEqual(ws.cell(row=total_row, column=11).value, 1700.0)
+        self.assertEqual(ws.cell(row=total_row, column=12).value, 250.0)

@@ -471,12 +471,16 @@ class VatBookExportWizard(models.TransientModel):
                 return line.vat_general or 0.0
             return 0.0
         elif header == 'Base Imponible (Contrib)':
-            # Para ventas contrib (gravadas 16%), operation_code 42/442/443
-            if line.operation_code in ('42', '442', '443'):
+            # Para ventas contribuyentes: 443 usa base reducida, 42/442 base general
+            if line.operation_code == '443':
+                return line.base_reduced or 0.0
+            if line.operation_code in ('42', '442'):
                 return line.base_general or 0.0
             return 0.0
         elif header == 'Impuesto IVA (Contrib)':
-            if line.operation_code in ('42', '442', '443'):
+            if line.operation_code == '443':
+                return line.vat_reduced or 0.0
+            if line.operation_code in ('42', '442'):
                 return line.vat_general or 0.0
             return 0.0
         elif header == 'Nº Comprob. Retención 75% IVA':

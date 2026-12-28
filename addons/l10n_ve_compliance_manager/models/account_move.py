@@ -53,6 +53,10 @@ class AccountMove(models.Model):
                   None si se procesó normalmente.
         """
         self.ensure_one()
+        self = self.with_company(self.company_id)
+
+        if self.company_id.account_fiscal_country_id.code != 'VE':
+            return None
 
         # Verificar líneas editadas manualmente (solo si no force)
         if not force:
@@ -93,7 +97,9 @@ class AccountMove(models.Model):
     def _post(self, soft=True):
         res = super()._post(soft)
         for move in self.filtered(
-            lambda m: m.move_type in ('in_invoice', 'out_invoice')
+            lambda m: m.move_type in (
+                'in_invoice', 'out_invoice', 'in_refund', 'out_refund',
+            )
             and m.company_id.account_fiscal_country_id.code == 'VE'
         ):
             move._generate_vat_book_line()
@@ -121,6 +127,7 @@ class AccountMove(models.Model):
     def action_regenerate_vat_book_line(self):
         """Regenera líneas del libro fiscal para esta factura."""
         self.ensure_one()
+        self = self.with_company(self.company_id)
         if self.state != 'posted':
             raise UserError(_('Solo facturas posteadas pueden regenerar el libro.'))
 
