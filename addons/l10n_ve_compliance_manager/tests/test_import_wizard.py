@@ -1,3 +1,8 @@
+import base64
+import json
+from io import BytesIO
+
+import openpyxl
 from odoo.tests import TransactionCase, tagged
 
 
@@ -123,3 +128,205 @@ class TestImportWizard(TransactionCase):
         """
         # V-12345678-5 (sintético con DV correcto = 5)
         self.assertTrue(self.wizard._validate_rif('V-12345678-5'))
+
+    # --- Tests Ola 2: integridad del motor de importación (T-01, T-02, T-03, T-06) ---
+
+    def _build_xlsx(self, headers, rows):
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.append(headers)
+        for r in rows:
+            ws.append(r)
+        out = BytesIO()
+        wb.save(out)
+        return base64.b64encode(out.getvalue())
+
+    def test_action_validate_runs_three_level_pipeline(self):
+        """T-01 (AC-1): action_validate ejecuta los 3 niveles reales y elimina _validate_line."""
+        self.assertFalse(hasattr(self.env['l10n.ve.import.wizard'], '_validate_line'))
+        wizard = self.env['l10n.ve.import.wizard'].create({'import_type': 'client'})
+        self.env['l10n.ve.import.mapping'].create([
+            {
+                'wizard_id': wizard.id,
+                'col_index': 0,
+                'column_letter': 'A',
+                'col_name': 'Nombre',
+                'field_name': 'name',
+                'field_type': 'char',
+                'required': True,
+            },
+            {
+                'wizard_id': wizard.id,
+                'col_index': 1,
+                'column_letter': 'B',
+                'col_name': 'RIF',
+                'field_name': 'rif',
+                'field_type': 'char',
+                'required': True,
+            },
+            {
+                'wizard_id': wizard.id,
+                'col_index': 2,
+                'column_letter': 'C',
+                'col_name': 'Actividad',
+                'field_name': 'activity_type',
+                'field_type': 'selection',
+                'required': False,
+            },
+        ])
+        valid_line = self.env['l10n.ve.import.line'].create({
+            'wizard_id': wizard.id,
+            'row_index': 1,
+            'state': 'draft',
+            'data': {'name': 'Cliente OK', 'rif': 'J-31527189-4', 'activity_type': 'comercio'},
+        })
+        invalid_rif_line = self.env['l10n.ve.import.line'].create({
+            'wizard_id': wizard.id,
+            'row_index': 2,
+            'state': 'draft',
+            'data': {'name': 'Cliente Malo', 'rif': 'J-31527189-0', 'activity_type': 'comercio'},
+        })
+        pre_error_line = self.env['l10n.ve.import.line'].create({
+            'wizard_id': wizard.id,
+            'row_index': 3,
+            'state': 'error',
+            'error_msg': 'Error previo',
+            'data': {'name': 'Previo', 'rif': 'J-31527189-4', 'activity_type': 'comercio'},
+        })
+
+        wizard.action_validate()
+        self.assertEqual(wizard.state, 'validating')
+        self.assertEqual(valid_line.state, 'validated')
+        self.assertFalse(valid_line.error_msg)
+        self.assertEqual(invalid_rif_line.state, 'error')
+        self.assertTrue(invalid_rif_line.error_msg)
+        self.assertEqual(pre_error_line.state, 'error')
+        self.assertEqual(pre_error_line.error_msg, 'Error previo')
+
+    def test_validate_business_annual_period_and_string_amount(self):
+        """T-02 (AC-2): period anual=YYYY, mensual=MM/YYYY y amount string parseado."""
+        wiz_obl = self.env['l10n.ve.import.wizard'].create({'import_type': 'obligation'})
+
+        annual_ok = self.env['l10n.ve.import.line'].create({
+            'wizard_id': wiz_obl.id,
+            'row_index': 1,
+            'data': {'periodicity': 'anual', 'period': '2026', 'amount': '1.234,56'},
+        })
+        self.assertTrue(annual_ok._validate_business())
+
+        annual_bad = self.env['l10n.ve.import.line'].create({
+            'wizard_id': wiz_obl.id,
+            'row_index': 2,
+            'data': {'periodicity': 'anual', 'period': '08/2026', 'amount': '100'},
+        })
+        self.assertFalse(annual_bad._validate_business())
+        self.assertIn('Regla de negocio: period anual debe ser YYYY', annual_bad.error_msg)
+
+        monthly_ok = self.env['l10n.ve.import.line'].create({
+            'wizard_id': wiz_obl.id,
+            'row_index': 3,
+            'data': {'period': '08/2026', 'amount': '100'},
+        })
+        self.assertTrue(monthly_ok._validate_business())
+
+        monthly_bad = self.env['l10n.ve.import.line'].create({
+            'wizard_id': wiz_obl.id,
+            'row_index': 4,
+            'data': {'period': '2026', 'amount': '100'},
+        })
+        self.assertFalse(monthly_bad._validate_business())
+        self.assertIn('Regla de negocio: period debe tener formato MM/YYYY', monthly_bad.error_msg)
+
+        amount_bad = self.env['l10n.ve.import.line'].create({
+            'wizard_id': wiz_obl.id,
+            'row_index': 5,
+            'data': {'period': '08/2026', 'amount': '-50'},
+        })
+        self.assertFalse(amount_bad._validate_business())
+        self.assertIn('Regla de negocio: amount debe ser > 0', amount_bad.error_msg)
+
+        wiz_ret = self.env['l10n.ve.import.wizard'].create({'import_type': 'retention'})
+        ret_ok = self.env['l10n.ve.import.line'].create({
+            'wizard_id': wiz_ret.id,
+            'row_index': 1,
+            'data': {'amount': '2.500,00'},
+        })
+        self.assertTrue(ret_ok._validate_business())
+
+        ret_bad = self.env['l10n.ve.import.line'].create({
+            'wizard_id': wiz_ret.id,
+            'row_index': 2,
+            'data': {'amount': '0'},
+        })
+        self.assertFalse(ret_bad._validate_business())
+        self.assertIn('Regla de negocio: amount debe ser > 0', ret_bad.error_msg)
+
+    def test_preview_no_truncation_and_selection_relation_model(self):
+        """T-03 (AC-3): action_preview no trunca > preview_limit y selection no llena relation_model."""
+        valid_rifs = ['J-31527189-4', 'V-12345678-5', 'J-31642758-5', 'J-29876543-1']
+        partners = [
+            self.env['res.partner'].create({'name': f'Partner Prev {i}', 'vat': valid_rifs[i]})
+            for i in range(4)
+        ]
+        rows = [[f'Cliente {i}', partners[i].name, valid_rifs[i], 'comercio'] for i in range(4)]
+        xlsx_b64 = self._build_xlsx(
+            ['Nombre', 'Contacto (crea si no existe)', 'RIF', 'Actividad'], rows
+        )
+
+        wizard = self.env['l10n.ve.import.wizard'].create({
+            'import_type': 'client',
+            'preview_limit': 2,
+            'file': xlsx_b64,
+            'filename': 'clients.xlsx',
+        })
+        wizard.action_load_file()
+
+        m2o_map = wizard.mapping_ids.filtered(lambda m: m.field_name == 'partner_id')
+        self.assertEqual(len(m2o_map), 1)
+        self.assertEqual(m2o_map.relation_model, 'res.partner')
+
+        sel_map = wizard.mapping_ids.filtered(lambda m: m.field_name == 'activity_type')
+        self.assertEqual(len(sel_map), 1)
+        self.assertEqual(sel_map.relation_model or '', '')
+
+        wizard.action_preview()
+        self.assertTrue(wizard.preview_exceeded)
+        self.assertEqual(len(wizard.line_ids), 4)
+        self.assertEqual(sorted(wizard.line_ids.mapped('row_index')), [1, 2, 3, 4])
+
+        wizard.action_import()
+        self.assertEqual(wizard.state, 'done')
+        imported = wizard.line_ids.filtered(lambda line: line.state in ('imported', 'updated'))
+        self.assertEqual(len(imported), 4)
+
+    def test_import_log_populates_record_ids_and_wizard_attachment(self):
+        """T-06 (AC-6): log.record_ids guarda JSON real de Reference y wizard.attachment_id se enlaza."""
+        partner = self.env['res.partner'].create({
+            'name': 'Partner Log Test',
+            'vat': 'J-31527189-4',
+        })
+        xlsx_b64 = self._build_xlsx(
+            ['Nombre', 'Contacto (crea si no existe)', 'RIF', 'Actividad'],
+            [['Cliente Log Test', partner.name, 'J-31527189-4', 'servicios']],
+        )
+        wizard = self.env['l10n.ve.import.wizard'].create({
+            'import_type': 'client',
+            'file': xlsx_b64,
+            'filename': 'client_log.xlsx',
+        })
+        wizard.action_load_file()
+        wizard.action_preview()
+        wizard.action_import()
+
+        log = self.env['l10n.ve.import.log'].search([('wizard_id', '=', wizard.id)], limit=1)
+        self.assertTrue(log)
+        parsed = json.loads(log.record_ids)
+        self.assertIsInstance(parsed, list)
+        self.assertEqual(len(parsed), 1)
+        self.assertEqual(parsed[0]['model'], 'l10n.ve.compliance.client')
+        self.assertIsInstance(parsed[0]['id'], int)
+        self.assertGreater(parsed[0]['id'], 0)
+        self.assertTrue(parsed[0]['name'])
+        self.assertEqual(wizard.attachment_id, log.attachment_id)
+        self.assertEqual(log.attachment_id.res_model, 'l10n.ve.import.log')
+        self.assertEqual(log.attachment_id.res_id, log.id)

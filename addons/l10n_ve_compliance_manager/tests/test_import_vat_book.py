@@ -960,3 +960,107 @@ class TestImportVatBook(TransactionCase):
             ('book_type', '=', 'sale'),
         ])
         self.assertEqual(len(anulada), 0, 'Factura anulada 000139 no debe importarse')
+
+    # --- Tests Ola 2: doble retención, NC negativas y lectura lineal (T-04, T-05, T-07) ---
+
+    def test_double_retention_does_not_duplicate_bases_or_vat(self):
+        """T-04 (AC-4): doble retención pone bases/IVAs/total en 0.0 en la línea to_third."""
+        wizard = self._create_wizard('vat_book_purchase')
+        wizard.period_month = '2026-10'
+        rows = [{
+            'partner_vat': 'J-31527189-4',
+            'partner_name': 'Proveedor Doble Ret',
+            'invoice_number': 'DR-001',
+            'control_number': 'DR-001',
+            'invoice_date': '15/10/2026',
+            'base_general': 2000.0,
+            'vat_general': 320.0,
+            'base_reduced': 0.0,
+            'vat_reduced': 0.0,
+            'base_not_subject': 0.0,
+            'base_no_credit': 0.0,
+            'base_import_16': 0.0,
+            'vat_import_16': 0.0,
+            'retention_number': 'RET-DR-001',
+            'vat_retained_vendor': 180.0,
+            'vat_retained_third': 60.0,
+            'anticipo_import': 0.0,
+        }]
+        excel = self._create_vat_book_excel(rows, book_type='purchase')
+        wizard.write({'file': base64.b64encode(excel), 'filename': 'double_ret.xlsx'})
+        wizard.action_load_file()
+        wizard.action_import()
+
+        lines = self.env['l10n.ve.vat.book.line'].search([
+            ('invoice_number', '=', 'DR-001'),
+            ('period_month', '=', '2026-10'),
+        ])
+        self.assertEqual(len(lines), 2)
+        v_line = lines.filtered(lambda line: line.retention_direction == 'to_vendor')
+        t_line = lines.filtered(lambda line: line.retention_direction == 'to_third')
+
+        self.assertAlmostEqual(v_line.base_general, 2000.0, places=2)
+        self.assertAlmostEqual(v_line.vat_general, 320.0, places=2)
+        self.assertAlmostEqual(v_line.vat_retained, 180.0, places=2)
+
+        self.assertAlmostEqual(t_line.base_general, 0.0, places=2)
+        self.assertAlmostEqual(t_line.vat_general, 0.0, places=2)
+        self.assertAlmostEqual(t_line.total_with_vat, 0.0, places=2)
+        self.assertAlmostEqual(t_line.vat_retained, 60.0, places=2)
+
+        vat_ret = self.env['l10n.ve.vat.return'].create({
+            'period_month': '2026-10',
+            'company_id': self.env.company.id,
+        })
+        vat_ret.action_load_from_book()
+        self.assertAlmostEqual(vat_ret.item_33, 2000.0, places=2)
+        self.assertAlmostEqual(vat_ret.item_34, 320.0, places=2)
+        self.assertAlmostEqual(vat_ret.item_35, 2000.0, places=2)
+        self.assertAlmostEqual(vat_ret.item_36, 320.0, places=2)
+
+    def test_import_vat_book_negative_credit_note(self):
+        """T-05 (AC-5): notas de crédito con montos negativos se parsean e importan."""
+        wizard = self._create_wizard('vat_book_purchase')
+        wizard.period_month = '2026-11'
+        rows = [{
+            'partner_vat': 'J-31527189-4',
+            'partner_name': 'Proveedor NC',
+            'invoice_number': 'NC-001',
+            'control_number': 'NC-001',
+            'invoice_date': '18/11/2026',
+            'base_general': -1000.0,
+            'vat_general': -160.0,
+            'base_reduced': -500.0,
+            'vat_reduced': -40.0,
+            'base_not_subject': 0.0,
+            'base_no_credit': 0.0,
+            'base_import_16': 0.0,
+            'vat_import_16': 0.0,
+            'retention_number': '',
+            'vat_retained_vendor': 0.0,
+            'vat_retained_third': 0.0,
+            'anticipo_import': 0.0,
+        }]
+        excel = self._create_vat_book_excel(rows, book_type='purchase')
+        wizard.write({'file': base64.b64encode(excel), 'filename': 'nc_neg.xlsx'})
+        wizard.action_load_file()
+        wizard.action_import()
+
+        lines = self.env['l10n.ve.vat.book.line'].search([
+            ('invoice_number', '=', 'NC-001'),
+            ('period_month', '=', '2026-11'),
+        ])
+        self.assertEqual(len(lines), 2)
+        gen = lines.filtered(lambda line: line.operation_code == '33')
+        red = lines.filtered(lambda line: line.operation_code == '333')
+        self.assertAlmostEqual(gen.base_general, -1000.0, places=2)
+        self.assertAlmostEqual(gen.vat_general, -160.0, places=2)
+        self.assertAlmostEqual(red.base_reduced, -500.0, places=2)
+        self.assertAlmostEqual(red.vat_reduced, -40.0, places=2)
+
+    def test_parse_vat_book_excel_linear_iter_rows(self):
+        """T-07 (AC-5): _parse_vat_book_excel usa iter_rows sin indexación aleatoria ws[row_idx]."""
+        import inspect
+        src = inspect.getsource(type(self.env['l10n.ve.import.wizard'])._parse_vat_book_excel)
+        self.assertIn('iter_rows', src)
+        self.assertNotIn('ws[row_idx]', src)

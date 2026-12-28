@@ -205,30 +205,33 @@ class ImportLine(models.TransientModel):
         import_type = wizard.import_type if wizard else False
 
         if import_type == 'obligation':
-            # Validar period formato MM/YYYY
+            # Validar period según periodicidad (anual = YYYY, resto = MM/YYYY)
             period = data.get('period')
+            is_annual = data.get('periodicity') == 'anual'
+            period_ok = True
             if period:
-                if not re.match(r'^\d{2}/\d{4}$', period):
+                if is_annual:
+                    if not re.match(r'^\d{4}$', str(period)):
+                        errors.append("Regla de negocio: period anual debe ser YYYY")
+                        period_ok = False
+                elif not re.match(r'^\d{2}/\d{4}$', str(period)):
                     errors.append("Regla de negocio: period debe tener formato MM/YYYY")
-                else:
-                    # Validar due_date >= hoy si período es futuro
-                    due_date = data.get('due_date')
-                    if due_date:
-                        today = fields.Date.today()
-                        due = fields.Date.to_date(due_date)
-                        if due < today:
-                            errors.append("Regla de negocio: due_date no puede ser anterior a hoy para períodos pasados")
-                    # Validar amount > 0
-                    amount = data.get('amount')
-                    if amount is not None and amount <= 0:
+                    period_ok = False
+
+            if period_ok:
+                # Validar due_date >= hoy si período es futuro
+                due_date = data.get('due_date')
+                if due_date:
+                    today = fields.Date.today()
+                    due = fields.Date.to_date(due_date)
+                    if due < today:
+                        errors.append("Regla de negocio: due_date no puede ser anterior a hoy para períodos pasados")
+                # Validar amount > 0 (parseando strings VE/US)
+                amount = data.get('amount')
+                if amount not in (None, ''):
+                    parsed_amount = wizard._parse_number(amount)
+                    if parsed_amount is not None and parsed_amount <= 0:
                         errors.append("Regla de negocio: amount debe ser > 0")
-                    # Validar periodicity anual => period debe ser YYYY
-                    periodicity = data.get('periodicity')
-                    if periodicity == 'anual':
-                        # period Ya validó formato MM/YYYY, pero anual debe ser YYYY solo
-                        # Odoo usa period como char, así que validamos que sea solo año
-                        if not re.match(r'^\d{4}$', period):
-                            errors.append("Regla de negocio: period anual debe ser YYYY")
 
         elif import_type == 'document':
             # Validar expiry_date >= issue_date (si ambos existen)
@@ -265,10 +268,12 @@ class ImportLine(models.TransientModel):
                     errors.append("Regla de negocio: activity_type debe ser uno de: comercio, servicios, industria, mixto")
 
         elif import_type == 'retention':
-            # Validar amount > 0
+            # Validar amount > 0 (parseando strings VE/US)
             amount = data.get('amount')
-            if amount is not None and amount <= 0:
-                errors.append("Regla de negocio: amount debe ser > 0")
+            if amount not in (None, ''):
+                parsed_amount = wizard._parse_number(amount)
+                if parsed_amount is not None and parsed_amount <= 0:
+                    errors.append("Regla de negocio: amount debe ser > 0")
             # Validar invoice_id.move_type == 'in_invoice'
             invoice_ref = data.get('invoice_id')
             if invoice_ref:

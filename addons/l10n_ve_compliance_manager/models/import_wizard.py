@@ -747,7 +747,11 @@ class ImportWizard(models.TransientModel):
                 'field_name': match_field[0] if match_field else '',
                 'field_type': match_field[1] if match_field else 'char',
                 'required': match_field[3] if match_field else False,
-                'relation_model': match_field[4] if match_field and len(of) > 4 else '',
+                'relation_model': (
+                    match_field[4]
+                    if (match_field and match_field[1] == 'many2one' and len(match_field) > 4)
+                    else ''
+                ),
             }
             self.env['l10n.ve.import.mapping'].create(vals)
 
@@ -988,11 +992,10 @@ class ImportWizard(models.TransientModel):
             'retencion', 'número', 'numero', 'impuesto'
         ]
         max_check_row = min(15, ws.max_row or 0)
-        for row_idx in range(1, max_check_row + 1):  # 1-based
-            row_text = ' '.join(
-                str(cell.value).lower()
-                for cell in ws[row_idx] if cell.value
-            )
+        for row_idx, row in enumerate(
+            ws.iter_rows(min_row=1, max_row=max_check_row, values_only=True), 1
+        ):
+            row_text = ' '.join(str(val).lower() for val in row if val)
             matches = sum(1 for kw in keywords if kw in row_text)
             if matches >= 3:
                 return row_idx - 1  # retornar 0-based
@@ -1016,10 +1019,16 @@ class ImportWizard(models.TransientModel):
     def _parse_vat_book_headers(self, ws, header_row_idx):
         """Parsea la fila de headers y retorna dict {normalized_header: col_idx_0_based}."""
         header_map = {}
-        for col_idx, cell in enumerate(ws[header_row_idx + 1]):  # openpyxl 1-based
-            if cell.value:
-                norm = self._normalize_header(cell.value)
-                header_map[norm] = col_idx
+        header_rows = ws.iter_rows(
+            min_row=header_row_idx + 1,
+            max_row=header_row_idx + 1,
+            values_only=True,
+        )
+        for row in header_rows:
+            for col_idx, val in enumerate(row):
+                if val:
+                    norm = self._normalize_header(val)
+                    header_map[norm] = col_idx
         return header_map
 
     def _map_header_to_field(self, norm_header, book_type):
@@ -1081,22 +1090,22 @@ class ImportWizard(models.TransientModel):
 
         # Detectar period_month en filas anteriores al header (opcional)
         # Solo detectar si no tenemos period_month ya
-        if not self.period_month:
+        if not self.period_month and header_row_idx >= 1:
             period_month = None
-            for row_idx in range(1, header_row_idx + 1):
-                for cell in ws[row_idx]:
-                    if cell.value and isinstance(cell.value, str):
-                        val = cell.value.strip()
+            import re
+            month_map = {
+                'enero': '01', 'febrero': '02', 'marzo': '03', 'abril': '04',
+                'mayo': '05', 'junio': '06', 'julio': '07', 'agosto': '08',
+                'septiembre': '09', 'octubre': '10', 'noviembre': '11', 'diciembre': '12',
+            }
+            for row in ws.iter_rows(min_row=1, max_row=header_row_idx, values_only=True):
+                for cell_val in row:
+                    if cell_val and isinstance(cell_val, str):
+                        val = cell_val.strip()
                         # Buscar patrón "Mes AGOSTO 2026" o "Período: Agosto 2026"
-                        import re
                         match = re.search(r'(?:mes|per[ií]odo)[\s:]*(\w+)\s+(\d{4})', val, re.IGNORECASE)
                         if match:
                             month_name, year = match.groups()
-                            month_map = {
-                                'enero': '01', 'febrero': '02', 'marzo': '03', 'abril': '04',
-                                'mayo': '05', 'junio': '06', 'julio': '07', 'agosto': '08',
-                                'septiembre': '09', 'octubre': '10', 'noviembre': '11', 'diciembre': '12',
-                            }
                             month = month_map.get(month_name.lower())
                             if month:
                                 period_month = f'{year}-{month}'
@@ -1107,21 +1116,27 @@ class ImportWizard(models.TransientModel):
             if period_month:
                 self.period_month = period_month
 
-        # Leer filas de datos
+        # Leer filas de datos linealmente con iter_rows (O(n))
         data_start_row = header_row_idx + 2  # 1-based (header_row_idx es 0-based)
         max_data_row = min(ws.max_row or 0, data_start_row + 500)
 
         row_count = 0
-        for row_idx in range(data_start_row, max_data_row + 1):
-            row = ws[row_idx]
+        if max_data_row >= data_start_row:
+            data_rows = ws.iter_rows(
+                min_row=data_start_row,
+                max_row=max_data_row,
+                values_only=True,
+            )
+        else:
+            data_rows = ()
+        for row_idx, row in enumerate(data_rows, start=data_start_row):
             if not row:
                 continue
 
             # Extraer valores de la fila según field_map
             row_data = {}
             for field_name, col_idx in field_map.items():
-                cell = row[col_idx] if col_idx < len(row) else None
-                value = cell.value if cell else None
+                value = row[col_idx] if col_idx < len(row) else None
 
                 # Convertir números con _parse_number
                 if field_name in ('base_general', 'vat_general', 'base_reduced', 'vat_reduced',
@@ -1147,18 +1162,18 @@ class ImportWizard(models.TransientModel):
             if 'ANULADO' in invoice_num:
                 continue
 
-            # Multi-rate: crear línea separada por cada tasa con base > 0
+            # Multi-rate: crear línea separada por cada tasa con base != 0 (soporta NC negativas)
             lines_to_create = []
 
-            # Determinar qué tasas tienen base > 0
-            has_general = (row_data.get('base_general') or 0) > 0
-            has_reduced = (row_data.get('base_reduced') or 0) > 0
-            has_import = (row_data.get('base_import_16') or 0) > 0
-            has_non_contrib = (row_data.get('base_general_non_contrib') or 0) > 0
-            has_contrib = (row_data.get('base_general_contrib') or 0) > 0
-            has_not_subject = (row_data.get('base_not_subject') or 0) > 0
-            has_no_credit = (row_data.get('base_no_credit') or 0) > 0
-            has_not_taxed = (row_data.get('base_not_taxed') or 0) > 0
+            # Determinar qué tasas tienen base != 0
+            has_general = (row_data.get('base_general') or 0) != 0
+            has_reduced = (row_data.get('base_reduced') or 0) != 0
+            has_import = (row_data.get('base_import_16') or 0) != 0
+            has_non_contrib = (row_data.get('base_general_non_contrib') or 0) != 0
+            has_contrib = (row_data.get('base_general_contrib') or 0) != 0
+            has_not_subject = (row_data.get('base_not_subject') or 0) != 0
+            has_no_credit = (row_data.get('base_no_credit') or 0) != 0
+            has_not_taxed = (row_data.get('base_not_taxed') or 0) != 0
 
             # Para COMPRAS: general, reduced, import, no_subject, no_credit
             # Para VENTAS: contrib, non_contrib, not_subject, not_taxed
@@ -1484,8 +1499,21 @@ class ImportWizard(models.TransientModel):
                         lines_to_create.append(base_vals)
 
                         third_vals = base_vals.copy()
-                        third_vals['vat_retained'] = third_ret
-                        third_vals['retention_direction'] = 'to_third'
+                        third_vals.update({
+                            'total_with_vat': 0.0,
+                            'base_general': 0.0,
+                            'vat_general': 0.0,
+                            'base_import_16': 0.0,
+                            'vat_import_16': 0.0,
+                            'anticipo_import': 0.0,
+                            'base_reduced': 0.0,
+                            'vat_reduced': 0.0,
+                            'base_no_credit': 0.0,
+                            'base_not_subject': 0.0,
+                            'base_not_taxed': 0.0,
+                            'vat_retained': third_ret,
+                            'retention_direction': 'to_third',
+                        })
                         lines_to_create.append(third_vals)
                     elif vendor_ret > 0:
                         vals = self._build_vat_book_vals(data, book_type, partner.id, operation_code, 'to_vendor')
@@ -1759,9 +1787,7 @@ class ImportWizard(models.TransientModel):
         # Limpiar líneas previas
         self.line_ids.unlink()
 
-        for row_idx, row in enumerate(ws.iter_rows(min_row=2, values_only=True), 1):
-            if row_count >= limit:
-                break
+        for row in ws.iter_rows(min_row=2, values_only=True):
             if all(v is None for v in row):
                 continue
 
@@ -1771,7 +1797,7 @@ class ImportWizard(models.TransientModel):
                 value = row[col_idx] if col_idx < len(row) else None
                 data[m.field_name] = value
 
-            # Crear línea de preview
+            # Crear línea de preview (sin truncar por preview_limit)
             self.env['l10n.ve.import.line'].create({
                 'wizard_id': self.id,
                 'row_index': row_count + 1,
@@ -1783,8 +1809,7 @@ class ImportWizard(models.TransientModel):
         if row_count == 0:
             raise UserError(_('El archivo no contiene datos válidos.'))
 
-        if ws.max_row - 1 > limit:
-            self.preview_exceeded = True
+        self.preview_exceeded = row_count > limit
 
         self.state = 'preview'
         return {
@@ -1801,10 +1826,11 @@ class ImportWizard(models.TransientModel):
         self = self.with_company(self.company_id)
         lines = self.line_ids.filtered(lambda line: line.state in ('draft', 'validated'))
         for line in lines:
-            errors = self._validate_line(line)
-            if errors:
-                line.write({'state': 'error', 'error_msg': '\n'.join(errors)})
-            else:
+            if (
+                line._validate_syntax()
+                and line._validate_reference()
+                and line._validate_business()
+            ):
                 line.write({'state': 'validated', 'error_msg': False})
         self.state = 'validating'
         return {
@@ -1814,21 +1840,6 @@ class ImportWizard(models.TransientModel):
             'view_mode': 'form',
             'target': 'new',
         }
-
-    def _validate_line(self, line):
-        """Valida una línea según 3 niveles. Retorna lista de errores."""
-        errors = []
-
-        # Nivel 1: Sintaxis
-        # TODO: implementar validaciones sintácticas
-
-        # Nivel 2: Referencial
-        # TODO: implementar validaciones referenciales
-
-        # Nivel 3: Negocio
-        # TODO: implementar validaciones de negocio
-
-        return errors
 
     def action_import(self):
         """
@@ -1879,20 +1890,31 @@ class ImportWizard(models.TransientModel):
         error_count = len(self.line_ids.filtered(lambda line: line.state == 'error'))
         skipped_count = len(self.line_ids.filtered(lambda line: line.state == 'skipped'))
 
-        # Obtener records del log desde record_id (Reference field)
+        # Obtener records del log desde record_id (Reference field: recordset o 'model,id')
         records_created = []
         for line in self.line_ids.filtered(lambda line: line.state in ('imported', 'updated')):
-            if line.record_id:
-                try:
-                    # record_id es Reference: "model,id"
-                    model_name, record_id_str = line.record_id.split(',')
-                    records_created.append({
-                        'model': model_name,
-                        'id': int(record_id_str),
-                        'name': line.record_name or '',
-                    })
-                except Exception:
-                    pass
+            rec = line.record_id
+            if not rec:
+                continue
+            if isinstance(rec, str):
+                parts = rec.split(',', 1)
+                if len(parts) == 2 and parts[0]:
+                    try:
+                        rec_id = int(parts[1])
+                    except ValueError:
+                        continue
+                    if rec_id > 0:
+                        records_created.append({
+                            'model': parts[0],
+                            'id': rec_id,
+                            'name': line.record_name or '',
+                        })
+            elif getattr(rec, '_name', None) and getattr(rec, 'id', None):
+                records_created.append({
+                    'model': rec._name,
+                    'id': rec.id,
+                    'name': line.record_name or '',
+                })
 
         self._create_import_log(
             success_count, error_count, skipped_count, records_created
@@ -2184,7 +2206,7 @@ class ImportWizard(models.TransientModel):
             'mimetype': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         })
 
-        self.env['l10n.ve.import.log'].create({
+        log = self.env['l10n.ve.import.log'].create({
             'wizard_id': self.id,
             'import_type': self.import_type,
             'file_name': self.filename,
@@ -2195,6 +2217,9 @@ class ImportWizard(models.TransientModel):
             'record_ids': json.dumps(records_created),
             'attachment_id': attachment.id,
         })
+        attachment.res_id = log.id
+        self.attachment_id = attachment.id
+        return log
 
     def action_reset(self):
         """Reinicia el wizard al estado inicial."""

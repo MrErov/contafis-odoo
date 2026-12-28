@@ -158,7 +158,7 @@ class VatBookLine(models.Model):
     wizard_id = fields.Many2one(
         'l10n.ve.vat.book.generate',
         string='Wizard',
-        ondelete='cascade',
+        ondelete='set null',
     )
 
     source = fields.Selection([

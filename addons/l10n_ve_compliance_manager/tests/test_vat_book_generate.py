@@ -336,3 +336,31 @@ class TestVatBookGenerate(TaxGroupMixin, TransactionCase):
         })
         wiz_sal.action_load_moves()
         self.assertEqual(wiz_sal.move_ids, out_posted | out_refund)
+
+    def test_unlink_generate_wizard_keeps_vat_book_lines(self):
+        """T-08 (AC-7): eliminar l10n.ve.vat.book.generate conserva líneas (ondelete='set null')."""
+        from ..models.vat_book_generate import VatBookGenerate
+        self.assertNotIn('_transient_max_count', VatBookGenerate.__dict__)
+        self.assertNotIn('_transient_max_hours', VatBookGenerate.__dict__)
+
+        wiz = self.env['l10n.ve.vat.book.generate'].create({
+            'period_month': '2026-12',
+            'company_id': self.company.id,
+            'book_type': 'purchase',
+        })
+        line = self.env['l10n.ve.vat.book.line'].create({
+            'book_type': 'purchase',
+            'period_month': '2026-12',
+            'partner_id': self.partner.id,
+            'invoice_number': 'SURV-001',
+            'control_number': 'SURV-001',
+            'operation_code': '33',
+            'base_general': 100.0,
+            'vat_general': 16.0,
+            'total_with_vat': 116.0,
+            'company_id': self.company.id,
+            'wizard_id': wiz.id,
+        })
+        wiz.unlink()
+        self.assertTrue(line.exists())
+        self.assertFalse(line.wizard_id)

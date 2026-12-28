@@ -6,8 +6,6 @@ from odoo.tools.translate import _
 class VatBookGenerate(models.Model):
     _name = 'l10n.ve.vat.book.generate'
     _description = 'Generar Libro de Compras/Ventas desde Facturas'
-    _transient_max_count = 0  # No auto-vacuum
-    _transient_max_hours = 0
 
     period_month = fields.Char(
         string='Período (YYYY-MM)',
