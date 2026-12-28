@@ -44,21 +44,21 @@ docker compose logs -f web
 
 ## Modos de trabajo
 
-### Modo SDD (tareas grandes)
-Cuándo: features nuevas, multi-día, requisitos ambiguos, >100 líneas.
-Cómo: /sdd-spec → /sdd-clarify → /sdd-plan → /sdd-tasks → /sdd-implement
-Artefactos: specs/NNN-nombre/{spec.md, plan.md, tasks.md}
+### Modo Poseidon (tareas grandes)
+Cuándo: features nuevas, cambios fiscales/seguridad con riesgo, requisitos ambiguos, >100 líneas o eliminación de flujos completos.
+Cómo: `poseidon-agent` siguiendo `poseidon-harness-driver` (`status` → `1a` con historia `--context` → `1b` `audit` → `approve` humano → `2` TDD → `3`/`observe` humano → `4` drift).
+Artefactos: `specs/<slug>.spec.md` (una spec activa a la vez).
 
 ### Modo Lightweight (tareas chicas)
 Cuándo: bug fix con scope claro, refactor chico, agregar 1 campo, fix de test, update de string, cambio de selector.
-Cómo: explorar (solo lectura) → editar → test → commit.
-Artefactos: ningún .md nuevo. Solo código + test + commit message.
+Cómo: explorar (solo lectura) → editar → verificar (`contafis-verification-loop`) → commit.
+Artefactos: ningún `.md` nuevo. Solo código + test + commit message.
 
 ### Cómo decidir
 - ¿Se describe en 1-3 oraciones? → Lightweight
-- ¿Hay que explicar comportamiento nuevo a un usuario? → SDD
-- ¿Hay decisiones con alternativas descartadas? → SDD
-- ¿Es arreglar algo que ya existe? → Lightweight
+- ¿Hay que explicar comportamiento nuevo a un usuario? → Poseidon
+- ¿Hay decisiones con alternativas descartadas o riesgo multi-archivo? → Poseidon
+- ¿Es arreglar algo acotado que ya existe? → Lightweight
 
 ## Workflow Rules
 - Leer `docs/constitution.md` antes de tocar código.

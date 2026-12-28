@@ -111,8 +111,8 @@ sola instancia. El aislamiento se aplica en todos los flujos:
   limitaciones.
 - **[Especificaciones por capacidad](docs/capacidades/)** — una spec
   autocontenida por módulo funcional.
-- **[Historial SDD](specs/)** — `spec.md`, `plan.md` y `tasks.md` de cada
-  iteración, desde el backend hasta la conciliación ISLR.
+- **[Especificaciones Poseidon](specs/)** — specs ejecutables (`*.spec.md`)
+  gestionadas con `poseidon-agent` (auditoría ciega, TDD y control de drift).
 - **[CHANGELOG](CHANGELOG.md)** — evolución y fixes por fase.
 - **[Limitaciones conocidas](docs/guia-usuario/anexo-limitaciones.md)** —
   alcance actual y pendientes.
@@ -129,11 +129,12 @@ sola instancia. El aislamiento se aplica en todos los flujos:
 | Infraestructura | **Docker + Docker Compose** |
 | Testing E2E | **Playwright** (9 escenarios de navegador) |
 | CI/CD | **GitHub Actions** (lint + backend + E2E) |
-| Metodología | **Spec-Driven Development (SDD)** |
+| Metodología | **Poseidon (`specs/*.spec.md`) + Lightweight** |
 
-El desarrollo se guía por especificaciones versionadas (`specs/`), un contrato
-de agentes (`AGENTS.md`) y pruebas como criterio de cierre. Cada capacidad se
-planifica, implementa y cierra con la suite y el CI en verde.
+El desarrollo se guía por especificaciones ejecutables en `specs/` (fases
+deterministas de `poseidon-agent`), un contrato de agentes (`AGENTS.md`) y
+pruebas como criterio de cierre. Cada cambio grande pasa auditoría ciega, TDD
+y verificación de drift antes de cerrarse en verde.
 
 ---
 
