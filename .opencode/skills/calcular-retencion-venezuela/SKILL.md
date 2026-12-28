@@ -1,3 +1,12 @@
+---
+name: calcular-retencion-venezuela
+description: >-
+  Calcula y valida retenciones venezolanas de IVA (75%), ISLR (3%) e IGTF (3%)
+  y genera comprobantes `l10n.retention` vía `l10n.ve.retention.service` sobre
+  facturas de proveedor (`account.move` con `move_type = 'in_invoice'`). Usar
+  cuando se toque lógica de retenciones, tasas configurables o comprobantes.
+---
+
 # calcular-retencion-venezuela
 
 ## Cuándo usar este skill
