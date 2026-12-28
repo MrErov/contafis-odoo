@@ -88,3 +88,6 @@ pnpm-debug.log*
 *~
 .history/
 *.code-workspace
+
+# === Poseidon Agent (estado local, historias y trazas) ===
+.poseidon/
