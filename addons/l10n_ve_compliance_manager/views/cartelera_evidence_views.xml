@@ -7,7 +7,7 @@
                 <sheet>
                     <group>
                         <field name="cartelera_status_id" invisible="1"/>
-                        <field name="image" widget="image" class="oe_avatar"/>
+                        <field name="image" filename="filename"/>
                         <field name="filename" readonly="1"/>
                         <field name="file_size_mb" readonly="1"/>
                         <field name="notes"/>

@@ -240,3 +240,49 @@ class TestCarteleraEvidence(TransactionCase):
         # Aquí testeamos que la imagen guardada se puede decodificar.
         self.assertEqual(evidence.filename, 'test_large.png')
         self.assertGreater(evidence.file_size_mb, 0.0)
+
+    def test_wizard_view_binds_filename_and_allows_pdf(self):
+        """Ola 3 (#7): la vista del wizard enlaza filename='filename' sin widget='image'."""
+        view = self.env.ref('l10n_ve_compliance_manager.view_l10n_ve_cartelera_evidence_wizard_form')
+        self.assertIn('filename="filename"', view.arch)
+        self.assertNotIn('widget="image"', view.arch)
+
+    def test_wizard_upload_without_filename_magic_bytes_png_pdf_and_invalid(self):
+        """Ola 3 (#7): magic bytes fallback acepta PNG y PDF sin filename y rechaza bytes inválidos."""
+        from odoo.exceptions import UserError
+
+        Wizard = self.env['l10n.ve.cartelera.evidence.wizard']
+        real_png = (
+            b'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+XfJsAAAAASUVORK5CYII='
+        )
+        wiz_png = Wizard.with_context(default_cartelera_status_id=self.status.id).create({
+            'image': real_png,
+            'notes': 'PNG sin filename',
+        })
+        wiz_png.action_upload()
+        ev_png = self.Evidence.search([
+            ('cartelera_status_id', '=', self.status.id),
+            ('notes', '=', 'PNG sin filename'),
+        ])
+        self.assertEqual(len(ev_png), 1)
+        self.assertEqual(ev_png.filename, 'evidencia.png')
+
+        fake_pdf = base64.b64encode(b'%PDF-1.4\n%test\n%%EOF').decode()
+        wiz_pdf = Wizard.with_context(default_cartelera_status_id=self.status.id).create({
+            'image': fake_pdf,
+            'notes': 'PDF sin filename',
+        })
+        wiz_pdf.action_upload()
+        ev_pdf = self.Evidence.search([
+            ('cartelera_status_id', '=', self.status.id),
+            ('notes', '=', 'PDF sin filename'),
+        ])
+        self.assertEqual(len(ev_pdf), 1)
+        self.assertEqual(ev_pdf.filename, 'evidencia.pdf')
+
+        bad_data = base64.b64encode(b'NOT_A_VALID_FORMAT_12345').decode()
+        wiz_bad = Wizard.with_context(default_cartelera_status_id=self.status.id).create({
+            'image': bad_data,
+        })
+        with self.assertRaises(UserError):
+            wiz_bad.action_upload()

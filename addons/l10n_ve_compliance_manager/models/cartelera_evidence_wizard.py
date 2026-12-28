@@ -40,11 +40,29 @@ class CarteleraEvidenceWizard(models.TransientModel):
         """Obtiene el tamaño máximo permitido en MB desde ir.config_parameter (usa modelo)."""
         return self.env['l10n.ve.cartelera.evidence']._get_max_size_mb()
 
-    def _get_extension(self):
-        """Extrae la extensión del filename (sin punto, lowercase)."""
-        if not self.filename:
+    def _detect_extension_from_bytes(self, image_data):
+        """Detecta extensión (png/jpg/webp/pdf) por magic bytes si falta filename."""
+        if not image_data:
             return ''
-        return self.filename.rsplit('.', 1)[-1].lower() if '.' in self.filename else ''
+        try:
+            raw = base64.b64decode(image_data)[:16]
+        except Exception:
+            return ''
+        if raw.startswith(b'\x89PNG\r\n\x1a\n'):
+            return 'png'
+        if raw.startswith(b'\xff\xd8\xff'):
+            return 'jpg'
+        if len(raw) >= 12 and raw[:4] == b'RIFF' and raw[8:12] == b'WEBP':
+            return 'webp'
+        if raw.startswith(b'%PDF-'):
+            return 'pdf'
+        return ''
+
+    def _get_extension(self):
+        """Extrae la extensión del filename (sin punto, lowercase) o por magic bytes."""
+        if self.filename and '.' in self.filename:
+            return self.filename.rsplit('.', 1)[-1].lower()
+        return self._detect_extension_from_bytes(self.image)
 
     def _compress_image(self, image_data):
         """Comprime una imagen a 1024x1024 manteniendo aspect ratio.
@@ -106,7 +124,7 @@ class CarteleraEvidenceWizard(models.TransientModel):
         # 6. Crear la evidence
         self.env['l10n.ve.cartelera.evidence'].create({
             'cartelera_status_id': self.cartelera_status_id.id,
-            'filename': self.filename,
+            'filename': self.filename or f'evidencia.{ext}',
             'image': image_data,
             'notes': self.notes,
         })
