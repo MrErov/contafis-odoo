@@ -1,8 +1,11 @@
 import logging
+import threading
 import time
 
 import requests
-from odoo import models
+from odoo import api, models
+from odoo.modules.registry import Registry
+from odoo.tools import config
 from odoo.tools.translate import _
 
 from .assistant_token import generate_assistant_token
@@ -71,16 +74,73 @@ class DiscussChannel(models.Model):
             self._post_bot_error(_("⚠️ No se puede identificar tu usuario para procesar la consulta."))
             return message
 
-        # Call the webhook with the user context
-        try:
-            response_data = self._call_webhook(user, body, self.id)
-            if response_data:
-                self._post_bot_response(response_data)
-        except Exception as e:
-            _logger.error("Error calling webhook: %s", e)
-            self._post_bot_error(_("Error al comunicarse con el agente externo. Verifique la configuración."))
+        # Desacoplar la llamada HTTP del worker web en producción (síncrono en modo test)
+        self._dispatch_bot_webhook(user.id, self.env.company.id, body)
 
         return message
+
+    def _is_test_mode(self):
+        """True cuando Odoo ejecuta pruebas automatizadas (despacho síncrono determinista)."""
+        return bool(
+            getattr(threading.current_thread(), 'testing', False)
+            or config['test_enable']
+        )
+
+    def _dispatch_bot_webhook(self, user_id, company_id, body):
+        """Ejecuta el webhook síncronamente en modo test o vía postcommit + hilo daemon."""
+        self.ensure_one()
+        if self._is_test_mode():
+            self._process_bot_webhook_sync(user_id, company_id, body)
+            return
+
+        db_name = self.env.cr.dbname
+        channel_id = self.id
+        uid = self.env.uid
+        ctx = dict(self.env.context)
+        self.env.cr.postcommit.add(
+            lambda: DiscussChannel._spawn_bot_webhook_thread(
+                db_name, uid, ctx, channel_id, user_id, company_id, body,
+            )
+        )
+
+    @staticmethod
+    def _spawn_bot_webhook_thread(db_name, uid, ctx, channel_id, user_id, company_id, body):
+        """Lanza un hilo daemon con cursor propio para no bloquear workers HTTP."""
+        def _worker():
+            try:
+                with Registry(db_name).cursor() as cr:
+                    env = api.Environment(cr, uid, ctx)
+                    env['discuss.channel'].browse(channel_id)._process_bot_webhook_sync(
+                        user_id, company_id, body,
+                    )
+                    cr.commit()
+            except Exception:
+                _logger.exception(
+                    "Error en hilo async del bot ContaFis (channel_id=%s)", channel_id,
+                )
+
+        thread = threading.Thread(
+            target=_worker,
+            name=f"contafis-bot-{channel_id}",
+            daemon=True,
+        )
+        thread.start()
+        return thread
+
+    def _process_bot_webhook_sync(self, user_id, company_id, body):
+        """Invoca el webhook del asistente y publica respuesta o error en el canal."""
+        self.ensure_one()
+        channel = self.with_company(company_id)
+        user = channel.env['res.users'].browse(user_id)
+        try:
+            response_data = channel._call_webhook(user, body, channel.id)
+            if response_data:
+                channel._post_bot_response(response_data)
+        except Exception as e:
+            _logger.error("Error calling webhook: %s", e)
+            channel._post_bot_error(
+                _("Error al comunicarse con el agente externo. Verifique la configuración.")
+            )
 
     def _is_configured(self):
         """Check if the webhook is configured."""

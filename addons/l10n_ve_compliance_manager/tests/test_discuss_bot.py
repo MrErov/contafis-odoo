@@ -275,3 +275,93 @@ class TestDiscussBotSessionAuth(TransactionCase):
             )
 
         return self._last_bot_message(channel)
+
+    # --- Tests Ola 5: despacho async del bot Discuss (T-02, T-03, T-04) ---
+
+    def test_message_post_dispatches_sync_in_test_mode(self):
+        """T-02 (AC-4): en modo test message_post ejecuta _process_bot_webhook_sync síncronamente."""
+        channel = self._create_bot_channel('Bot Sync Test')
+        with patch('requests.post') as mock_post:
+            mock_post.return_value = self._mock_response(
+                status_code=200, payload={'answer': 'Respuesta sync OK'},
+            )
+            channel.with_user(self.accountant).message_post(
+                body='Hola sync',
+                message_type='comment',
+                subtype_xmlid='mail.mt_comment',
+            )
+            mock_post.assert_called_once()
+        reply = self._last_bot_message(channel)
+        self.assertIn('Respuesta sync OK', reply.body)
+
+    def test_message_post_registers_postcommit_async_outside_test_mode(self):
+        """T-03 (AC-4): fuera de modo test message_post registra postcommit y no llama requests.post."""
+        channel = self._create_bot_channel('Bot Async Test')
+        target_spawn = (
+            'odoo.addons.l10n_ve_compliance_manager.models.discuss_channel'
+            '.DiscussChannel._spawn_bot_webhook_thread'
+        )
+        with (
+            patch.object(type(channel), '_is_test_mode', return_value=False),
+            patch('requests.post') as mock_post,
+            patch(target_spawn) as mock_spawn,
+        ):
+            before_len = len(self.env.cr.postcommit._funcs)
+            channel.with_user(self.accountant).message_post(
+                body='Hola async',
+                message_type='comment',
+                subtype_xmlid='mail.mt_comment',
+            )
+            mock_post.assert_not_called()
+            mock_spawn.assert_not_called()
+            self.assertEqual(len(self.env.cr.postcommit._funcs), before_len + 1)
+            cb = self.env.cr.postcommit._funcs.pop()
+            cb()
+            mock_spawn.assert_called_once()
+            args = mock_spawn.call_args[0]
+            self.assertEqual(args[0], self.env.cr.dbname)
+            self.assertEqual(args[3], channel.id)
+            self.assertEqual(args[4], self.accountant.id)
+            self.assertEqual(args[6], 'Hola async')
+
+    def test_spawn_bot_webhook_thread_runs_with_mocked_cursor_and_logs_errors(self):
+        """T-04 (AC-4): hilo daemon abre cursor nuevo, hace commit y captura excepciones en log."""
+        from unittest.mock import MagicMock
+
+        from ..models.discuss_channel import DiscussChannel
+
+        mock_cr = MagicMock()
+        mock_cr.__enter__.return_value = mock_cr
+        mock_cr.__exit__.return_value = False
+        mock_registry = MagicMock()
+        mock_registry.cursor.return_value = mock_cr
+        mock_channel = MagicMock()
+        mock_env = MagicMock()
+        mock_env.__getitem__.return_value.browse.return_value = mock_channel
+
+        mod = 'odoo.addons.l10n_ve_compliance_manager.models.discuss_channel'
+        with (
+            patch(f'{mod}.Registry', return_value=mock_registry),
+            patch(f'{mod}.api.Environment', return_value=mock_env),
+        ):
+            thread = DiscussChannel._spawn_bot_webhook_thread(
+                'contea', 2, {}, 99, 7, 1, 'Pregunta hilo',
+            )
+            self.assertTrue(thread.daemon)
+            thread.join(timeout=5)
+            self.assertFalse(thread.is_alive())
+            mock_channel._process_bot_webhook_sync.assert_called_once_with(7, 1, 'Pregunta hilo')
+            mock_cr.commit.assert_called_once()
+
+        # Rama de excepción: se loggea sin propagar
+        mock_registry.cursor.side_effect = RuntimeError('boom cursor')
+        with (
+            patch(f'{mod}.Registry', return_value=mock_registry),
+            self.assertLogs(mod, level='ERROR') as captured,
+        ):
+            thread_err = DiscussChannel._spawn_bot_webhook_thread(
+                'contea', 2, {}, 99, 7, 1, 'Pregunta error',
+            )
+            thread_err.join(timeout=5)
+            self.assertFalse(thread_err.is_alive())
+        self.assertIn('Error en hilo async del bot ContaFis', '\n'.join(captured.output))

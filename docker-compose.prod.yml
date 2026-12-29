@@ -69,8 +69,6 @@ services:
       - --workers=2
       - -d
       - contea
-      - -i
-      - base
     expose:
       - "8069"
       - "8072"
