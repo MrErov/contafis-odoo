@@ -117,55 +117,49 @@ class VatReturn(models.Model):
         ]
         lines = BookLine.search(domain)
 
-        # Resetear todos los items a 0 siempre antes de cargar (incl. libro vacío)
-        item_fields = [f for f in self._fields if f.startswith('item_')]
-        self.write({f: 0.0 for f in item_fields})
+        # Resetear y acumular en diccionario para hacer un único write()
+        totals = {f: 0.0 for f in self._fields if f.startswith('item_')}
 
-        if not lines:
-            self._compute_aggregates()
-            self._compute_excedente_arrastre()
-            self.state = 'loaded'
-            return True
+        if lines:
+            for line in lines:
+                op_code = line.operation_code
+                sign = 1  # todas las líneas del libro ya tienen signo según tipo factura
 
-        # Agrupar por operation_code y book_type
-        for line in lines:
-            op_code = line.operation_code
-            sign = 1  # todas las líneas del libro ya tienen signo según tipo factura
+                if line.book_type == 'sale':
+                    if op_code == '40':
+                        totals['item_40'] += sign * (line.base_not_subject + line.base_not_taxed)
+                    elif op_code == '41':
+                        totals['item_41'] += sign * line.base_not_taxed
+                    elif op_code == '42':
+                        totals['item_42'] += sign * line.base_general
+                        totals['item_43'] += sign * line.vat_general
+                    elif op_code == '442':
+                        totals['item_442'] += sign * line.base_general
+                        totals['item_452'] += sign * line.vat_general
+                    elif op_code == '443':
+                        totals['item_443'] += sign * line.base_reduced
+                        totals['item_453'] += sign * line.vat_reduced
 
-            if line.book_type == 'sale':
-                if op_code == '40':
-                    self.item_40 += sign * (line.base_not_subject + line.base_not_taxed)
-                elif op_code == '41':
-                    self.item_41 += sign * line.base_not_taxed
-                elif op_code == '42':
-                    self.item_42 += sign * line.base_general
-                    self.item_43 += sign * line.vat_general
-                elif op_code == '442':
-                    self.item_442 += sign * line.base_general
-                    self.item_452 += sign * line.vat_general
-                elif op_code == '443':
-                    self.item_443 += sign * line.base_reduced
-                    self.item_453 += sign * line.vat_reduced
+                elif line.book_type == 'purchase':
+                    if op_code == '30':
+                        totals['item_30'] += sign * (line.base_no_credit + line.base_not_subject + line.base_not_taxed)
+                    elif op_code == '31':
+                        totals['item_31'] += sign * line.base_import_16
+                        totals['item_32'] += sign * line.vat_import_16
+                    elif op_code == '33':
+                        totals['item_33'] += sign * line.base_general
+                        totals['item_34'] += sign * line.vat_general
+                    elif op_code == '332':
+                        totals['item_332'] += sign * line.base_general
+                        totals['item_342'] += sign * line.vat_general
+                    elif op_code == '333':
+                        totals['item_333'] += sign * line.base_reduced
+                        totals['item_343'] += sign * line.vat_reduced
 
-            elif line.book_type == 'purchase':
-                if op_code == '30':
-                    self.item_30 += sign * (line.base_no_credit + line.base_not_subject + line.base_not_taxed)
-                elif op_code == '31':
-                    self.item_31 += sign * line.base_import_16
-                    self.item_32 += sign * line.vat_import_16
-                elif op_code == '33':
-                    self.item_33 += sign * line.base_general
-                    self.item_34 += sign * line.vat_general
-                elif op_code == '332':
-                    self.item_332 += sign * line.base_general
-                    self.item_342 += sign * line.vat_general
-                elif op_code == '333':
-                    self.item_333 += sign * line.base_reduced
-                    self.item_343 += sign * line.vat_reduced
+            retenciones_venta = lines.filtered(lambda line: line.retention_direction == 'by_buyer')
+            totals['item_66'] = sum(retenciones_venta.mapped('vat_retained'))
 
-        # Retenciones: item_66 = IVA retenido por comprador (direction = by_buyer)
-        retenciones_venta = lines.filtered(lambda line: line.retention_direction == 'by_buyer')
-        self.item_66 = sum(retenciones_venta.mapped('vat_retained'))
+        self.write(totals)
 
         # Computar agregados
         self._compute_aggregates()

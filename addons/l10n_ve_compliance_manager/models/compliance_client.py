@@ -133,21 +133,22 @@ class ComplianceClient(models.Model):
 
     @api.depends('document_ids.state', 'document_ids.document_type_id')
     def _compute_document_score(self):
-        for client in self:
-            required_types = self.env['l10n.ve.document.type'].search([
-                ('required_for', '=', 'company'),
-            ])
-            if not required_types:
+        required_types = self.env['l10n.ve.document.type'].search([
+            ('required_for', '=', 'company'),
+        ])
+        if not required_types:
+            for client in self:
                 client.document_score = 100.0
-                continue
-            valid_count = 0
-            for doc_type in required_types:
-                docs = client.document_ids.filtered(
-                    lambda d: d.document_type_id == doc_type
-                )
-                if docs.filtered(lambda d: d.state == 'valid'):
-                    valid_count += 1
-            client.document_score = round(valid_count * 100.0 / len(required_types), 2)
+            return
+        required_ids = set(required_types.ids)
+        total_req = len(required_ids)
+        for client in self:
+            valid_type_ids = {
+                d.document_type_id.id
+                for d in client.document_ids
+                if d.state == 'valid' and d.document_type_id.id in required_ids
+            }
+            client.document_score = round(len(valid_type_ids) * 100.0 / total_req, 2)
 
     @api.depends('alert_ids.state')
     def _compute_pending_alert_count(self):
@@ -196,17 +197,21 @@ class ComplianceClient(models.Model):
             client.cartelera_progress = round(valid * 100.0 / total, 1) if total else 0.0
 
     def _compute_cartelera_status_current(self):
-        """Obtiene los statuses de cartelera del mes actual."""
+        """Obtiene los statuses de cartelera del mes actual en un solo batch."""
         today = fields.Date.today()
         current_year = today.year
         current_month = str(today.month)
-
+        Status = self.env['l10n.ve.cartelera.status']
+        all_statuses = Status.search([
+            ('client_id', 'in', self.ids),
+            ('year', '=', current_year),
+            ('month', '=', current_month),
+        ]) if self.ids else Status.browse()
+        by_client = {}
+        for st in all_statuses:
+            by_client.setdefault(st.client_id.id, []).append(st.id)
         for client in self:
-            client.cartelera_status_current_ids = self.env['l10n.ve.cartelera.status'].search([
-                ('client_id', '=', client.id),
-                ('year', '=', current_year),
-                ('month', '=', current_month),
-            ])
+            client.cartelera_status_current_ids = Status.browse(by_client.get(client.id, []))
 
     def _search_cartelera_status_current_ids(self, operator, value):
         """Traduce búsquedas sobre el One2many computado del mes actual.

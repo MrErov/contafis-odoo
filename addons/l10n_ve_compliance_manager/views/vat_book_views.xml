@@ -17,12 +17,16 @@
                 <field name="period_month" string="Per&#237;odo"/>
                 <field name="partner_id" string="Proveedor/Cliente"/>
                 <field name="invoice_number" string="Factura"/>
+                <field name="invoice_date" string="Fecha" optional="hide"/>
+                <field name="invoice_type" string="Tipo Doc" optional="hide"/>
                 <field name="operation_code" string="C&#243;digo SENIAT"/>
                 <field name="total_with_vat" string="Total c/IVA"
                        widget="float" sum="Total c/IVA"/>
                 <field name="control_number" string="N&#176; Control" optional="hide"/>
                 <field name="base_general" string="Base 16%" optional="hide" widget="float" sum="Base 16%"/>
                 <field name="vat_general" string="IVA 16%" optional="hide" widget="float" sum="IVA 16%"/>
+                <field name="base_import_16" string="Base Imp. 16%" optional="hide" widget="float" sum="Base Imp. 16%"/>
+                <field name="vat_import_16" string="IVA Imp. 16%" optional="hide" widget="float" sum="IVA Imp. 16%"/>
                 <field name="base_reduced" string="Base 8%" optional="hide" widget="float" sum="Base 8%"/>
                 <field name="vat_reduced" string="IVA 8%" optional="hide" widget="float" sum="IVA 8%"/>
                 <field name="base_no_credit" string="Base s/Cr&#233;dito" optional="hide" widget="float" sum="Base s/Cr&#233;dito"/>
@@ -141,7 +145,7 @@
         <field name="res_model">l10n.ve.vat.book.line</field>
         <field name="view_mode">list,form,pivot</field>
         <field name="domain">[('company_id', 'in', allowed_company_ids)]</field>
-        <field name="context">{'search_default_group_by_book_type': 1}</field>
+        <field name="context">{'search_default_groupby_book_type': 1}</field>
         <field name="help" type="html">
             <p class="o_view_nocontent_smiling_face">
                 Genere el libro desde facturas
@@ -158,5 +162,5 @@
               parent="menu_l10n_ve_compliance_taxes"
               action="action_l10n_ve_vat_book_line"
               sequence="20"
-              groups="account.group_account_manager"/>
+              groups="account.group_account_manager,l10n_ve_compliance_accountant"/>
 </odoo>

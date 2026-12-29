@@ -68,9 +68,9 @@
                                     <field name="cartelera_month"
                                            invisible="import_type != 'cartelera'"/>
                                     <field name="period_month"
-                                           invisible="import_type not in ('vat_book_purchase', 'vat_book_sale')"/>
+                                           invisible="import_type not in ('vat_book_purchase', 'vat_book_sale', 'vat_book_both')"/>
                                     <field name="sheet_name"
-                                           invisible="import_type not in ('vat_book_purchase', 'vat_book_sale')"
+                                           invisible="import_type not in ('vat_book_purchase', 'vat_book_sale', 'vat_book_both')"
                                            readonly="1"/>
                                 </group>
                                 <div class="alert alert-info mt-3" role="status">
@@ -142,7 +142,7 @@
                                     <strong>Headers no reconocidos:</strong>
                                     <span class="ms-2"><field name="cartelera_unmatched_headers" readonly="1"/></span>
                                     <br/>
-                                    <small>Se ignoraron <span class="text-danger">N</span> columnas que no coinciden con tipos de documento. Verifique el Excel.</small>
+                                    <small>Se ignoraron columnas que no coinciden con tipos de documento. Verifique el Excel.</small>
                                 </div>
                                 <div class="mb-3" invisible="import_type == 'islr_conciliation'">
                                     <button name="action_validate_syntax" string="Validar Sintaxis"

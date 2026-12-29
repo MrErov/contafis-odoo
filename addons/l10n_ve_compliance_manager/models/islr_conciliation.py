@@ -698,6 +698,17 @@ class IslrReconciliationLine(models.Model):
         readonly=True,
     )
 
+    @api.model_create_multi
+    def create(self, vals_list):
+        records = super().create(vals_list)
+        if not self.env.context.get('skip_revert'):
+            parents = records.mapped('reconciliation_id').filtered(
+                lambda record: record.state == 'validated'
+            )
+            if parents:
+                parents._revert_to_draft()
+        return records
+
     def write(self, vals):
         """Revierte la conciliación validada asociada y actualiza auditoría."""
         vals = dict(vals)
@@ -711,3 +722,12 @@ class IslrReconciliationLine(models.Model):
             vals['modified_by'] = self.env.user.id
         vals['modified_at'] = fields.Datetime.now()
         return super().write(vals)
+
+    def unlink(self):
+        if not self.env.context.get('skip_revert'):
+            parents = self.mapped('reconciliation_id').filtered(
+                lambda record: record.state == 'validated'
+            )
+            if parents:
+                parents._revert_to_draft()
+        return super().unlink()

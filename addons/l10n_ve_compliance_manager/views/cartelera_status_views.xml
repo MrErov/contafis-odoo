@@ -77,9 +77,9 @@
                 <filter string="Rechazados" name="filter_rejected" domain="[('state', '=', 'rejected')]"/>
                 <separator/>
                 <filter string="Año actual" name="filter_current_year"
-                        context="{'year': str(context_today().year)}"/>
+                        domain="[('year', '=', context_today().year)]"/>
                 <filter string="Mes actual" name="filter_current_month"
-                        context="{'month': str(context_today().month)}"/>
+                        domain="[('month', '=', str(context_today().month))]"/>
                 <separator/>
                 <group>
                     <filter string="Cliente" name="groupby_client" context="{'group_by': 'client_id'}"/>

@@ -864,6 +864,21 @@ class TestDigitizeWarningsUi(DigitizeTestMixin, TransactionCase):
         wizard = self._done_wizard(payload)
         self.assertFalse(wizard.total_mismatch)
 
+        # Ola 7 (#17): cuando iva_amount viene None en extracted_json, se recalcula con iva_rate
+        payload_no_iva = _load_fixture()
+        payload_no_iva['extracted']['iva_amount'] = None
+        payload_no_iva['extracted']['iva_rate'] = 0.16
+        payload_no_iva['extracted']['subtotal'] = 1000.0
+        payload_no_iva['extracted']['total'] = 1160.0
+        wizard_no_iva = self._done_wizard(payload_no_iva)
+        self.assertFalse(wizard_no_iva.total_mismatch)
+
+        # Re-analizar limpia líneas previas con (5, 0, 0) y no las duplica
+        with patch('requests.post', return_value=_make_response(200, _load_fixture())):
+            wizard_no_iva.action_digitize()
+        self.assertEqual(len(wizard_no_iva.digitize_line_ids), 2)
+        self.assertEqual(self.env['l10n.ve.digitize.wizard']._fields['company_id'].string, 'Compañía')
+
 
 @tagged('post_install', '-at_install')
 class TestDigitizeDocumentTypes(DigitizeTestMixin, TransactionCase):

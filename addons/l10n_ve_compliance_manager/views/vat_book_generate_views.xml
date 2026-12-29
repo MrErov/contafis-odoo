@@ -47,5 +47,5 @@
               parent="menu_l10n_ve_compliance_taxes"
               action="action_l10n_ve_vat_book_generate"
               sequence="30"
-              groups="account.group_account_manager"/>
+              groups="account.group_account_manager,l10n_ve_compliance_accountant"/>
 </odoo>

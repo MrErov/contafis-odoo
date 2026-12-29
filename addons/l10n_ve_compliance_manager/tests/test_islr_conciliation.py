@@ -995,3 +995,22 @@ class TestIslrConciliacionLifecycle(IslrWizardTestMixin, TransactionCase):
             int(button.get('name')),
             self.env.ref(self.REPORT_REF).id,
         )
+
+    def test_crear_y_eliminar_linea_directamente_revierte_validada(self):
+        """Ola 7 (#16): create() y unlink() directos sobre line revierten conciliación validada."""
+        record = self._validate()
+        new_line = self.env['l10n.ve.islr.reconciliation.line'].create({
+            'reconciliation_id': record.id,
+            'sequence': 101,
+            'category': 'deduction',
+            'code': 'otros_gastos',
+            'label': 'Línea directa',
+            'amount_accounting': 10.0,
+            'amount_fiscal': 10.0,
+        })
+        self.assertEqual(record.state, 'draft')
+
+        record.action_validate()
+        self.assertEqual(record.state, 'validated')
+        new_line.unlink()
+        self.assertEqual(record.state, 'draft')

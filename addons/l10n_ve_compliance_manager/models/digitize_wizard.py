@@ -30,7 +30,7 @@ class DigitizeWizard(models.TransientModel):
     )
     company_id = fields.Many2one(
         'res.company',
-        string='Compa??a',
+        string='Compañía',
         default=lambda self: self.env.company,
         required=True,
     )
@@ -170,36 +170,43 @@ class DigitizeWizard(models.TransientModel):
                     text = '\n'.join(lines) if lines else ''
             wizard.warnings_text = text
 
-    @api.depends('total', 'subtotal', 'iva_amount', 'iva_rate', 'igtf_amount')
+    @api.depends('total', 'subtotal', 'iva_amount', 'iva_rate', 'igtf_amount', 'extracted_json')
     def _compute_total_mismatch(self):
         """True when extracted total differs from subtotal + iva_amount (tolerance 0.01).
 
         IGTF is excluded from the calculation (informational only).
         If the difference equals IGTF amount (within tolerance), it's not a mismatch.
-        If iva_amount is missing but iva_rate is known, recalculate.
+        If iva_amount is missing in extracted_json but iva_rate is known, recalculate.
         """
         for wizard in self:
             mismatch = False
             total = wizard.total or 0.0
             subtotal = wizard.subtotal or 0.0
-            iva_amount = wizard.iva_amount          # None if not provided by service
             igtf_amount = wizard.igtf_amount or 0.0
 
-            # Recalculate iva_amount only if NOT provided by service
-            if iva_amount is None and subtotal:
+            iva_provided = True
+            if wizard.extracted_json:
+                try:
+                    raw = json.loads(wizard.extracted_json)
+                    if isinstance(raw, dict) and raw.get('iva_amount') is None:
+                        iva_provided = False
+                except (ValueError, TypeError):
+                    pass
+
+            iva_amount = wizard.iva_amount
+            if not iva_provided and not iva_amount and subtotal:
                 rate = wizard.iva_rate or 0.0
                 if abs(rate - 0.16) < 1e-6 or abs(rate - 0.08) < 1e-6:
                     iva_amount = subtotal * rate
                 elif abs(rate) < 1e-6:
                     iva_amount = 0.0
                 else:
-                    iva_amount = 0.0  # unknown rate -> cannot validate
+                    iva_amount = 0.0
 
-            if total and subtotal and iva_amount is not None:
-                calculated = subtotal + iva_amount
+            if total and subtotal:
+                calculated = subtotal + (iva_amount or 0.0)
                 diff = abs(total - calculated)
                 if diff > 0.01:
-                    # If the difference equals IGTF amount (within tolerance), it's not a mismatch
                     if abs(diff - igtf_amount) > 0.01:
                         mismatch = True
             wizard.total_mismatch = mismatch
@@ -510,7 +517,7 @@ class DigitizeWizard(models.TransientModel):
             'warnings_json': json.dumps(
                 merged_warnings, ensure_ascii=False, default=str
             ),
-            'digitize_line_ids': lines_vals,
+            'digitize_line_ids': [(5, 0, 0)] + lines_vals,
         }
         values.update(self._get_preview_values(extracted))
         self.write(values)
