@@ -1,9 +1,8 @@
-# docker-compose.prod.yml — Stack completo de producción ContaFis (5 contenedores)
+# docker-compose.prod.yml — Stack completo de producción ContaFis (4 contenedores)
 #
 # Servicios:
 #   db         PostgreSQL 15 (datos persistentes)
 #   odoo       Odoo 19 (HTTP 8069 + websocket 8072, solo red interna)
-#   chromadb   ChromaDB 1.5.9 (misma versión que el cliente Python del assistant)
 #   assistant  FastAPI del repo hermano ../contafis-assistant (solo red interna)
 #   nginx      Reverse proxy; ÚNICO servicio con puertos publicados (80/443)
 #
@@ -15,9 +14,7 @@
 #   docker compose -f docker-compose.prod.yml up -d --build
 #
 # Nota sobre Chroma: el assistant usa chromadb.PersistentClient (embed) vía
-# CHROMA_PATH, por eso monta su propio volumen `assistant_chroma_data`. El
-# servicio `chromadb` queda disponible para una futura migración a HttpClient
-# (requiere cambio de código en el assistant; fuera del alcance de este compose).
+# CHROMA_PATH en su propio volumen `assistant_chroma_data`.
 
 name: contafis-prod
 
@@ -82,29 +79,6 @@ services:
       - contafis_net
 
   # ---------------------------------------------------------------------------
-  # ChromaDB (vector store)
-  # ---------------------------------------------------------------------------
-  chromadb:
-    image: chromadb/chroma:1.5.9
-    restart: unless-stopped
-    environment:
-      IS_PERSISTENT: "TRUE"
-      PERSIST_DIRECTORY: /data
-      ANONYMIZED_TELEMETRY: "FALSE"
-    volumes:
-      - chroma_data:/data
-    expose:
-      - "8000"
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/api/v2/heartbeat', timeout=5).status == 200 else 1)"]
-      interval: 30s
-      timeout: 10s
-      retries: 5
-      start_period: 30s
-    networks:
-      - contafis_net
-
-  # ---------------------------------------------------------------------------
   # Assistant (FastAPI + LangGraph + RAG)
   # ---------------------------------------------------------------------------
   assistant:
@@ -132,8 +106,6 @@ services:
       CHROMA_PATH: /data/chroma
       CHROMA_COLLECTION: ${CHROMA_COLLECTION:-contafis_normativa_v1}
       VECTOR_BACKEND: chroma
-      # Reservado para la futura migración a HttpClient de Chroma.
-      CHROMA_SERVER_URL: http://chromadb:8000
     volumes:
       - assistant_data:/app/data
       - assistant_chroma_data:/data/chroma
@@ -178,7 +150,6 @@ services:
 volumes:
   postgres_data:
   odoo_filestore:
-  chroma_data:
   certbot_certs:
   certbot_www:
   assistant_data:

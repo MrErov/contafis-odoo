@@ -191,7 +191,7 @@ class CarteleraStatus(models.Model):
     def _cron_generate_monthly_snapshot(self):
         """Cron mensual: genera snapshot del mes anterior para todos los clientes."""
         from dateutil.relativedelta import relativedelta
-        today = fields.Date.today()
+        today = fields.Date.context_today(self)
         prev_month = today - relativedelta(months=1)
         year = prev_month.year
         month = str(prev_month.month)

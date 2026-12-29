@@ -23,7 +23,7 @@ class VeDocument(models.Model):
     notes = fields.Text(string='Notas')
 
     def _generate_document_alerts(self, now):
-        today = fields.Date.today()
+        today = fields.Date.context_today(self)
         for document in self:
             if document.expiry_date and document.expiry_date < today:
                 document.state = 'expired'

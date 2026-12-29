@@ -91,7 +91,7 @@ class VeObligation(models.Model):
     _client_type_period_idx = models.Index('(client_id, obligation_type_id, period, quincena)')
 
     def _cron_generate_compliance_alerts(self):
-        today = fields.Date.today()
+        today = fields.Date.context_today(self)
         now = fields.Datetime.now()
         obligations = self.search([('state', 'in', ('pending', 'overdue'))])
         obligations._mark_overdue(today)
@@ -123,7 +123,7 @@ class VeObligation(models.Model):
         eligible = self.filtered(
             lambda obligation: obligation.state in ('pending', 'overdue')
         )
-        today = fields.Date.today()
+        today = fields.Date.context_today(self)
         for obligation in eligible:
             values = {'state': 'paid'}
             if not obligation.payment_date:
@@ -201,7 +201,7 @@ class VeObligation(models.Model):
         se limpian fecha y referencia de pago y se conserva el comprobante.
         """
         eligible = self.filtered(lambda obligation: obligation.state == 'paid')
-        today = fields.Date.today()
+        today = fields.Date.context_today(self)
         for obligation in eligible:
             obligation.write({
                 'state': obligation._get_reopen_state(today),
@@ -237,7 +237,7 @@ class VeObligation(models.Model):
         'obligation_type_id.seniat_table_code',
     )
     def _compute_due_date(self):
-        today = fields.Date.today()
+        today = fields.Date.context_today(self)
         for obligation in self:
             if obligation.due_date_override:
                 continue
@@ -451,7 +451,7 @@ class VeObligation(models.Model):
             self._generate_window_for_client(client)
 
     def _generate_window_for_client(self, client):
-        today = fields.Date.today()
+        today = fields.Date.context_today(self)
         months = [
             (today.year, today.month),
             _add_months(today.year, today.month, 1),

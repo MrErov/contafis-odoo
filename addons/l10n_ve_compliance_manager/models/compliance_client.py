@@ -87,7 +87,7 @@ class ComplianceClient(models.Model):
 
     @api.depends('obligation_ids.state', 'obligation_ids.due_date')
     def _compute_compliance_status(self):
-        today = fields.Date.today()
+        today = fields.Date.context_today(self)
         for client in self:
             active = client.obligation_ids.filtered(
                 lambda obligation: obligation.state != 'cancelled'
@@ -112,7 +112,7 @@ class ComplianceClient(models.Model):
 
     @api.depends('obligation_ids.state', 'obligation_ids.due_date')
     def _compute_compliance_score(self):
-        today = fields.Date.today()
+        today = fields.Date.context_today(self)
         for client in self:
             active = client.obligation_ids.filtered(
                 lambda obligation: obligation.state != 'cancelled'
@@ -198,7 +198,7 @@ class ComplianceClient(models.Model):
 
     def _compute_cartelera_status_current(self):
         """Obtiene los statuses de cartelera del mes actual en un solo batch."""
-        today = fields.Date.today()
+        today = fields.Date.context_today(self)
         current_year = today.year
         current_month = str(today.month)
         Status = self.env['l10n.ve.cartelera.status']
@@ -219,7 +219,7 @@ class ComplianceClient(models.Model):
         Soporta el filtro «está / no está seteado» (True/False) y la búsqueda
         por id de status ('=' / 'in'); el resto delega en el motor de dominios.
         """
-        today = fields.Date.today()
+        today = fields.Date.context_today(self)
         current = self.env['l10n.ve.cartelera.status'].search([
             ('year', '=', today.year),
             ('month', '=', str(today.month)),
