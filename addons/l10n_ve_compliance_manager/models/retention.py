@@ -1,4 +1,4 @@
-from odoo import fields, models
+from odoo import api, fields, models
 
 
 class VeRetention(models.Model):
@@ -14,9 +14,7 @@ class VeRetention(models.Model):
         string='Nombre',
         required=True,
         copy=False,
-        default=lambda self: self.env['ir.sequence']
-            .with_company(self.company_id or self.env.company)
-            .next_by_code('l10n.retention'),
+        default='Nuevo',
     )
     partner_id = fields.Many2one('res.partner', string='Contacto')
     amount = fields.Monetary(string='Monto')
@@ -31,6 +29,30 @@ class VeRetention(models.Model):
         ('posted', 'Publicada'),
         ('cancel', 'Cancelada'),
     ], string='Estado', default='draft')
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        Sequence = self.env['ir.sequence'].sudo()
+        for vals in vals_list:
+            name = vals.get('name')
+            if not (name or '').strip() or name == 'Nuevo':
+                company_id = vals.get('company_id') or self.env.company.id
+                seq = Sequence.search([
+                    ('code', '=', 'l10n.retention'),
+                    ('company_id', '=', company_id),
+                ], limit=1)
+                if not seq:
+                    seq = Sequence.create({
+                        'name': f'Retención ({company_id})',
+                        'code': 'l10n.retention',
+                        'prefix': 'RET-%(year)s-',
+                        'padding': 4,
+                        'number_increment': 1,
+                        'number_next': 1,
+                        'company_id': company_id,
+                    })
+                vals['name'] = seq.next_by_id()
+        return super().create(vals_list)
 
     def action_draft(self):
         self.write({'state': 'draft'})

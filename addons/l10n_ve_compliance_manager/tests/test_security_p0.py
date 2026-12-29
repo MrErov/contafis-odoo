@@ -332,3 +332,164 @@ class TestSecurityP0VatBookGenerateAcl(TransactionCase):
             'book_type': 'both',
         })
         self.assertTrue(record.exists())
+
+    # --- Ola 4: aislamiento multi-compañía, cartera ISLR y ACL de 12 wizards (T-01..T-04) ---
+
+    def test_import_log_company_isolation(self):
+        """T-01 (AC-1): l10n.ve.import.log se aísla por company_id."""
+        company_a = self.env.company
+        company_b = self.env['res.company'].create({'name': 'Ola4 Co B Log'})
+        user_a = self.env['res.users'].create({
+            'name': 'Ola4 User A',
+            'login': 'ola4_user_a_log',
+            'company_id': company_a.id,
+            'company_ids': [(6, 0, [company_a.id])],
+            'group_ids': [(6, 0, [
+                self.env.ref('base.group_user').id,
+                self.env.ref('l10n_ve_compliance_manager.l10n_ve_compliance_accountant').id,
+            ])],
+        })
+        Log = self.env['l10n.ve.import.log']
+        log_a = Log.create({'company_id': company_a.id, 'import_type': 'client', 'file_name': 'a.xlsx'})
+        log_b = Log.create({'company_id': company_b.id, 'import_type': 'client', 'file_name': 'b.xlsx'})
+
+        visible = Log.with_user(user_a).search([('id', 'in', [log_a.id, log_b.id])])
+        self.assertEqual(visible.ids, [log_a.id])
+        with self.assertRaises(AccessError):
+            log_b.with_user(user_a).read(['file_name'])
+
+    def test_islr_reconciliation_line_accountant_and_admin_isolation(self):
+        """T-02 (AC-2): líneas ISLR aisladas por cartera de contador; admin ve todas."""
+        company = self.env.company
+        acc_group = self.env.ref('l10n_ve_compliance_manager.l10n_ve_compliance_accountant')
+        base_group = self.env.ref('base.group_user')
+        acc_1 = self.env['res.users'].create({
+            'name': 'Ola4 Acc 1',
+            'login': 'ola4_acc_1',
+            'company_id': company.id,
+            'company_ids': [(6, 0, [company.id])],
+            'group_ids': [(6, 0, [base_group.id, acc_group.id])],
+        })
+        acc_2 = self.env['res.users'].create({
+            'name': 'Ola4 Acc 2',
+            'login': 'ola4_acc_2',
+            'company_id': company.id,
+            'company_ids': [(6, 0, [company.id])],
+            'group_ids': [(6, 0, [base_group.id, acc_group.id])],
+        })
+        p1 = self.env['res.partner'].create({'name': 'Ola4 P1'})
+        p2 = self.env['res.partner'].create({'name': 'Ola4 P2'})
+        Client = self.env['l10n.ve.compliance.client']
+        c1 = Client.create({'name': 'Ola4 C1', 'partner_id': p1.id, 'company_id': company.id, 'accountant_id': acc_1.id})
+        c2 = Client.create({'name': 'Ola4 C2', 'partner_id': p2.id, 'company_id': company.id, 'accountant_id': acc_2.id})
+
+        Rec = self.env['l10n.ve.islr.reconciliation']
+        r1 = Rec.create({'client_id': c1.id, 'company_id': company.id, 'fiscal_year': 2091})
+        r2 = Rec.create({'client_id': c2.id, 'company_id': company.id, 'fiscal_year': 2091})
+        Line = self.env['l10n.ve.islr.reconciliation.line']
+        l1 = Line.create({'reconciliation_id': r1.id, 'category': 'income', 'label': 'Ingreso 1', 'amount_accounting': 100.0})
+        l2 = Line.create({'reconciliation_id': r2.id, 'category': 'income', 'label': 'Ingreso 2', 'amount_accounting': 200.0})
+
+        visible_acc1 = Line.with_user(acc_1).search([('id', 'in', [l1.id, l2.id])])
+        self.assertEqual(visible_acc1.ids, [l1.id])
+        with self.assertRaises(AccessError):
+            l2.with_user(acc_1).read(['label'])
+
+        visible_admin = Line.search([('id', 'in', [l1.id, l2.id])])
+        self.assertEqual(set(visible_admin.ids), {l1.id, l2.id})
+
+    def test_import_line_retention_invoice_company_scoped(self):
+        """T-03 (AC-2): _validate_business en retention aísla búsqueda de factura a wizard.company_id."""
+        company_a = self.env.company
+        company_b = self.env['res.company'].create({'name': 'Ola4 Co B Ret'})
+        journal_a = self.env['account.journal'].search([
+            ('type', '=', 'purchase'), ('company_id', '=', company_a.id),
+        ], limit=1)
+        expense_a = self.env['account.account'].search([
+            ('account_type', '=', 'expense'), ('company_ids', 'in', [company_a.id]),
+        ], limit=1)
+        partner_a = self.env['res.partner'].create({'name': 'Prov A Ola4', 'company_id': company_a.id})
+        inv_a = self.env['account.move'].with_company(company_a).create({
+            'move_type': 'in_invoice',
+            'partner_id': partner_a.id,
+            'journal_id': journal_a.id,
+            'company_id': company_a.id,
+            'ref': 'OLA4-FOREIGN-INV',
+            'invoice_date': '2026-08-01',
+            'invoice_line_ids': [(0, 0, {
+                'name': 'Srv', 'quantity': 1, 'price_unit': 100.0, 'account_id': expense_a.id,
+            })],
+        })
+        inv_a.action_post()
+
+        wiz_b = self.env['l10n.ve.import.wizard'].create({
+            'import_type': 'retention',
+            'company_id': company_b.id,
+        })
+        line_foreign = self.env['l10n.ve.import.line'].create({
+            'wizard_id': wiz_b.id,
+            'row_index': 1,
+            'data': {'amount': 50.0, 'invoice_id': 'OLA4-FOREIGN-INV'},
+        })
+        self.assertFalse(line_foreign._validate_business())
+        self.assertIn('Regla de negocio: factura no encontrada por ref', line_foreign.error_msg)
+
+        journal_sale_a = self.env['account.journal'].search([
+            ('type', '=', 'sale'), ('company_id', '=', company_a.id),
+        ], limit=1)
+        income_a = self.env['account.account'].search([
+            ('account_type', '=', 'income'), ('company_ids', 'in', [company_a.id]),
+        ], limit=1)
+        sale_a = self.env['account.move'].with_company(company_a).create({
+            'move_type': 'out_invoice',
+            'partner_id': partner_a.id,
+            'journal_id': journal_sale_a.id,
+            'company_id': company_a.id,
+            'ref': 'OLA4-OUT-INV',
+            'invoice_date': '2026-08-02',
+            'invoice_line_ids': [(0, 0, {
+                'name': 'Venta', 'quantity': 1, 'price_unit': 100.0, 'account_id': income_a.id,
+            })],
+        })
+        sale_a.action_post()
+
+        wiz_a = self.env['l10n.ve.import.wizard'].create({
+            'import_type': 'retention',
+            'company_id': company_a.id,
+        })
+        line_out = self.env['l10n.ve.import.line'].create({
+            'wizard_id': wiz_a.id,
+            'row_index': 1,
+            'data': {'amount': 50.0, 'invoice_id': 'OLA4-OUT-INV'},
+        })
+        self.assertFalse(line_out._validate_business())
+        self.assertIn('Regla de negocio: la factura debe ser in_invoice', line_out.error_msg)
+
+    def test_wizard_models_acl_blocks_base_user_allows_accountant(self):
+        """T-04 (AC-3): los 12 modelos wizard bloquean base.group_user y permiten contador/manager."""
+        base_user = self._create_user('ola4_plain_base', ['base.group_user'])
+        accountant = self._create_user(
+            'ola4_acc_wiz', ['base.group_user', 'l10n_ve_compliance_manager.l10n_ve_compliance_accountant'],
+        )
+        manager = self._create_user('ola4_mgr_wiz', ['base.group_user', 'account.group_account_manager'])
+        wizard_models = [
+            'l10n.ve.obligation.payment.wizard',
+            'l10n.ve.import.wizard',
+            'l10n.ve.import.mapping',
+            'l10n.ve.import.line',
+            'l10n.ve.cartelera.evidence.wizard',
+            'l10n.ve.physical.invoice.wizard',
+            'l10n.ve.regenerate.confirm.wizard',
+            'l10n.ve.vat.book.export.wizard',
+            'l10n.ve.copy.calendar.wizard',
+            'l10n.ve.digitize.wizard',
+            'l10n.ve.digitize.line',
+            'l10n.ve.digitize.batch.line',
+        ]
+        for model_name in wizard_models:
+            with self.subTest(model=model_name):
+                with self.assertRaises(AccessError):
+                    self.env[model_name].with_user(base_user).check_access('create')
+                for op in ('read', 'write', 'create', 'unlink'):
+                    self.assertTrue(self.env[model_name].with_user(accountant).has_access(op))
+                    self.assertTrue(self.env[model_name].with_user(manager).has_access(op))

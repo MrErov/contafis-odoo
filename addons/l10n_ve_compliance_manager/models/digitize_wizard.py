@@ -253,7 +253,7 @@ class DigitizeWizard(models.TransientModel):
             return generate_assistant_token(
                 secret,
                 uid=self.env.user.id,
-                company_id=self.env.company.id,
+                company_id=(self.company_id or self.env.company).id,
             )
         except ValueError:
             _logger.exception("No se pudo firmar el token efímero del asistente.")

@@ -2208,6 +2208,7 @@ class ImportWizard(models.TransientModel):
 
         log = self.env['l10n.ve.import.log'].create({
             'wizard_id': self.id,
+            'company_id': (self.company_id or self.env.company).id,
             'import_type': self.import_type,
             'file_name': self.filename,
             'total_rows': len(self.line_ids),

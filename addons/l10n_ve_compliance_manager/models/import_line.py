@@ -274,17 +274,23 @@ class ImportLine(models.TransientModel):
                 parsed_amount = wizard._parse_number(amount)
                 if parsed_amount is not None and parsed_amount <= 0:
                     errors.append("Regla de negocio: amount debe ser > 0")
-            # Validar invoice_id.move_type == 'in_invoice'
+            # Validar invoice_id.move_type == 'in_invoice' (aislado a wizard.company_id)
             invoice_ref = data.get('invoice_id')
             if invoice_ref:
-                invoice = self.env['account.move'].search([
-                    ('ref', '=', invoice_ref),
-                    ('move_type', '=', 'in_invoice'),
-                ], limit=1)
-                if not invoice:
-                    errors.append("Regla de negocio: factura no encontrada por ref")
-                elif invoice.move_type != 'in_invoice':
-                    errors.append("Regla de negocio: la factura debe ser in_invoice")
+                resolved_id = wizard._resolve_many2one('account.move', 'invoice_id', invoice_ref)
+                if not resolved_id:
+                    other_move = self.env['account.move'].search([
+                        ('company_id', '=', (wizard.company_id or self.env.company).id),
+                        '|', ('name', '=', invoice_ref), ('ref', '=', invoice_ref),
+                    ], limit=1)
+                    if other_move and other_move.move_type != 'in_invoice':
+                        errors.append("Regla de negocio: la factura debe ser in_invoice")
+                    else:
+                        errors.append("Regla de negocio: factura no encontrada por ref")
+                else:
+                    invoice = self.env['account.move'].browse(resolved_id)
+                    if invoice.move_type != 'in_invoice':
+                        errors.append("Regla de negocio: la factura debe ser in_invoice")
             # Validar date <= hoy
             date = data.get('date')
             if date:

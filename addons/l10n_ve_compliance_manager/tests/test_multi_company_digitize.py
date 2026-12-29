@@ -178,3 +178,33 @@ class TestMultiCompanyDigitize(TransactionCase):
 
         self.assertEqual(move.company_id, self.company_a)
         self.assertEqual(move.state, 'posted')
+
+    def test_assistant_token_uses_wizard_company_id_and_fallback(self):
+        """T-05 (AC-4): _get_assistant_token firma wizard.company_id con fallback a env.company."""
+        from unittest.mock import patch
+
+        self.env['ir.config_parameter'].sudo().set_param(
+            'l10n_ve_chat.auth_token', 'test-secret-ola4-key',
+        )
+        Wizard = self.env['l10n.ve.digitize.wizard'].with_company(self.company_a)
+        wiz_b = Wizard.create({'company_id': self.company_b.id, 'type': 'purchase'})
+
+        target = 'odoo.addons.l10n_ve_compliance_manager.models.digitize_wizard.generate_assistant_token'
+        with patch(target, return_value='tok-b') as mock_gen:
+            tok = wiz_b._get_assistant_token()
+            self.assertEqual(tok, 'tok-b')
+            mock_gen.assert_called_once_with(
+                'test-secret-ola4-key',
+                uid=self.env.user.id,
+                company_id=self.company_b.id,
+            )
+
+        wiz_empty = Wizard.new({'company_id': False, 'type': 'purchase'})
+        with patch(target, return_value='tok-a') as mock_gen:
+            tok = wiz_empty._get_assistant_token()
+            self.assertEqual(tok, 'tok-a')
+            mock_gen.assert_called_once_with(
+                'test-secret-ola4-key',
+                uid=self.env.user.id,
+                company_id=self.company_a.id,
+            )

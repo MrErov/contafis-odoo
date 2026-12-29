@@ -127,11 +127,10 @@ class TestObligationPaymentWizard(TransactionCase):
         ])
         self.assertEqual(visible.ids, [obligation.id])
 
-        wizard = self.env['l10n.ve.obligation.payment.wizard'].with_user(
-            readonly_user,
-        ).create({'obligation_id': obligation.id})
-
         with self.assertRaises(AccessError):
+            wizard = self.env['l10n.ve.obligation.payment.wizard'].with_user(
+                readonly_user,
+            ).create({'obligation_id': obligation.id})
             wizard.action_confirm()
 
     def test_views_have_tray_and_header_buttons(self):

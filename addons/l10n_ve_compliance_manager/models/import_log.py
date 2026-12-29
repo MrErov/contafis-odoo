@@ -9,6 +9,10 @@ class ImportLog(models.Model):
     wizard_id = fields.Char(
         string='Wizard ID', help='ID del wizard origen (TransientModel)'
     )
+    company_id = fields.Many2one(
+        'res.company', string='Compañía', required=True, index=True,
+        default=lambda self: self.env.company, readonly=True,
+    )
     user_id = fields.Many2one(
         'res.users', string='Usuario', default=lambda self: self.env.user,
         required=True, readonly=True

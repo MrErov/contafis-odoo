@@ -609,3 +609,36 @@ class TestWizardCompanyFieldDomains(TransactionCase):
                 safe_eval(domain, {'allowed_company_ids': [1]}),
                 [('id', 'in', [1])],
             )
+
+    def test_retention_sequence_isolated_per_company(self):
+        """T-06 (AC-5): l10n.retention auto-crea secuencia RET-YYYY-NNNN aislada por compañía."""
+        import re
+
+        company_b = self.env['res.company'].create({'name': 'Ola4 Co B Retention Seq'})
+        Retention = self.env['l10n.retention']
+
+        ret_b1 = Retention.with_company(company_b).create({
+            'company_id': company_b.id,
+            'amount': 100.0,
+        })
+        ret_b2 = Retention.with_company(company_b).create({
+            'company_id': company_b.id,
+            'name': '',
+            'amount': 200.0,
+        })
+        ret_manual = Retention.with_company(company_b).create({
+            'company_id': company_b.id,
+            'name': 'RET-MANUAL-001',
+            'amount': 300.0,
+        })
+
+        self.assertRegex(ret_b1.name, r'^RET-\d{4}-0001$')
+        self.assertRegex(ret_b2.name, r'^RET-\d{4}-0002$')
+        self.assertEqual(ret_manual.name, 'RET-MANUAL-001')
+
+        seq_b = self.env['ir.sequence'].sudo().search([
+            ('code', '=', 'l10n.retention'),
+            ('company_id', '=', company_b.id),
+        ])
+        self.assertEqual(len(seq_b), 1)
+        self.assertTrue(re.match(r'^RET-\d{4}-\d{4}$', ret_b1.name))
