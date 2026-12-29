@@ -280,29 +280,6 @@ class DiscussChannel(models.Model):
             self._post_bot_error(_("⚠️ Respuesta inválida del agente. Se esperaba JSON."))
             return None
 
-    def _get_conversation_history(self, channel_id):
-        """Get recent messages from the channel for context."""
-        messages = self.env['mail.message'].search([
-            ('model', '=', 'discuss.channel'),
-            ('res_id', '=', channel_id),
-            ('message_type', '=', 'comment'),
-        ], order='create_date desc', limit=20)
-
-        history = []
-        bot_user = self.env.ref('l10n_ve_compliance_manager.user_contafis_bot', raise_if_not_found=False)
-        bot_partner_id = bot_user.partner_id.id if bot_user else None
-
-        for msg in reversed(messages):
-            if msg.author_id.id == bot_partner_id:
-                role = 'assistant'
-            else:
-                role = 'user'
-            history.append({
-                'role': role,
-                'content': msg.body,
-            })
-        return history
-
     def _post_bot_response(self, response_data):
         """Post the bot's response to the channel."""
         bot_user = self.env.ref('l10n_ve_compliance_manager.user_contafis_bot', raise_if_not_found=False)

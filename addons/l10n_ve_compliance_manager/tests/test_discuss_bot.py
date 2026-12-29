@@ -171,7 +171,6 @@ class TestDiscussBotSessionAuth(TransactionCase):
             'name': 'User No Token',
             'login': 'user_no_token',
             'email': 'no_token@test.com',
-            'api_token': False,
         })
 
         channel = self.Channel.with_user(user_no_token).create({
@@ -365,3 +364,21 @@ class TestDiscussBotSessionAuth(TransactionCase):
             thread_err.join(timeout=5)
             self.assertFalse(thread_err.is_alive())
         self.assertIn('Error en hilo async del bot ContaFis', '\n'.join(captured.output))
+
+    # --- Tests Ola 6: guardias de poda legacy (T-01, T-02) ---
+
+    def test_legacy_chat_history_and_api_token_removed(self):
+        """T-01 (AC-1): pila legacy chat_history, api_token y _get_conversation_history eliminadas."""
+        self.assertNotIn('l10n.ve.chat.history', self.env)
+        self.assertNotIn('api_token', self.env['res.users']._fields)
+        self.assertFalse(hasattr(self.env['discuss.channel'], '_get_conversation_history'))
+        self.assertTrue(self.env.ref('l10n_ve_compliance_manager.user_contafis_bot', raise_if_not_found=False))
+
+    def test_legacy_bus_port_removed_and_unread_guard_kept(self):
+        """T-02 (AC-2): bus_port/bus_websocket_port/ir_http eliminados y unread_banner_guard conservado."""
+        from pathlib import Path
+        addon_dir = Path(__file__).resolve().parent.parent
+        self.assertFalse((addon_dir / 'models' / 'ir_http.py').exists())
+        self.assertFalse((addon_dir / 'static' / 'src' / 'discuss' / 'bus_port.js').exists())
+        self.assertFalse((addon_dir / 'static' / 'src' / 'discuss' / 'bus_websocket_port.js').exists())
+        self.assertTrue((addon_dir / 'static' / 'src' / 'discuss' / 'unread_banner_guard.js').exists())

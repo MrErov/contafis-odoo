@@ -22,7 +22,6 @@ Incluye:
     'license': 'Other proprietary',
     'depends': ['base', 'account', 'mail', 'l10n_ve'],
     'external_dependencies': {'python': ['openpyxl']},
-    'post_init_hook': 'post_init_hook',
     'data': [
         'security/groups.xml',
         'security/ir.model.access.csv',
@@ -67,8 +66,6 @@ Incluye:
         'views/vat_book_generate_views.xml',
         'views/vat_return_views.xml',
         'views/regenerate_confirm_wizard_views.xml',
-        'views/res_users_views.xml',
-        'views/chat_history_views.xml',
         'views/res_config_settings_views.xml',
     ],
     'demo': [
@@ -76,8 +73,6 @@ Incluye:
     ],
     'assets': {
         'web.assets_backend': [
-            'l10n_ve_compliance_manager/static/src/discuss/bus_port.js',
-            'l10n_ve_compliance_manager/static/src/discuss/bus_websocket_port.js',
             'l10n_ve_compliance_manager/static/src/discuss/unread_banner_guard.js',
             'l10n_ve_compliance_manager/static/src/digitize/batch_runner.js',
             'l10n_ve_compliance_manager/static/src/digitize/batch_runner.xml',

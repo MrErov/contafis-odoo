@@ -13,13 +13,5 @@
                 ref('base.group_user')
             ])]"/>
         </record>
-
-        <!-- Partner for the bot -->
-        <record id="partner_contafis_bot" model="res.partner">
-            <field name="name">ContaFis AI</field>
-            <field name="email">bot@contafis.local</field>
-            <field name="is_company" eval="False"/>
-            <field name="type" eval="False"/>
-        </record>
     </data>
 </odoo>

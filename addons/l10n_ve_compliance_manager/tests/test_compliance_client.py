@@ -40,55 +40,14 @@ class TestComplianceClient(TransactionCase):
         # NO tiene columna en BD (related no crea columna)
         self.assertFalse(field.store)
 
-    def test_cartelera_html_render(self):
-        """Verifica renderizado HTML de cartelera con escape XSS."""
-        today = fields.Date.today()
-        year = today.year
-        month = str(today.month)
-
-        # CASO 1: Sin statuses -> mensaje por defecto
-        self.client.invalidate_recordset(['cartelera_html'])
-        html = self.client.cartelera_html
-        self.assertIn('Sin datos para el mes actual', html)
-
-        # CASO 2: Con statuses validos -> contiene badges
-        self.Status.create({
-            'client_id': self.client.id,
-            'document_type_id': self.type_c01.id,
-            'year': year,
-            'month': month,
-            'state': 'valid',
-        })
-        self.client.invalidate_recordset(['cartelera_html'])
-        html = self.client.cartelera_html
-        self.assertIn('badge', html)
-        self.assertIn('C01', html)
-
-        # CASO 3: XSS - nombre institucion con <script>
-        evil_inst = self.Institution.create({
-            'name': '<script>alert(1)</script>',
-            'type': 'otro',
-        })
-        evil_type = self.DocType.create({
-            'name': 'Doc Evil',
-            'code': 'EVL',
-            'institution_id': evil_inst.id,
-            'required_for': 'company',
-        })
-        self.Status.create({
-            'client_id': self.client.id,
-            'document_type_id': evil_type.id,
-            'year': year,
-            'month': month,
-            'state': 'valid',
-        })
-        self.client.invalidate_recordset(['cartelera_html'])
-        html = self.client.cartelera_html
-
-        # Anti-patron: crudo NO debe estar
-        self.assertNotIn('<script>', html)
-        # Escapado SI debe estar
-        self.assertIn('&lt;script&gt;', html)
+    def test_legacy_cartelera_html_and_calendar_dict_removed(self):
+        """T-03 (AC-3): cartelera_html, SENIAT_2026_CALENDAR en modelo y hooks/controllers eliminados."""
+        from pathlib import Path
+        addon_dir = Path(__file__).resolve().parent.parent
+        self.assertNotIn('cartelera_html', self.Client._fields)
+        self.assertFalse(hasattr(self.env['l10n.ve.obligation'], 'SENIAT_2026_CALENDAR'))
+        self.assertFalse((addon_dir / 'hooks' / 'post_init_hook.py').exists())
+        self.assertFalse((addon_dir / 'controllers' / '__init__.py').exists())
 
     def test_cartelera_summary_counts(self):
         """Resume válidos/pendientes del mes actual para la tarjeta kanban."""

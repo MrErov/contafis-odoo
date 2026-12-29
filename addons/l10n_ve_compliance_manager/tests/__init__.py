@@ -4,7 +4,6 @@ from . import (
     test_assistant_token,
     test_cartelera_evidence,
     test_cartelera_status,
-    test_chat_history,
     test_compliance_client,
     test_digitize_batch,
     test_digitize_wizard,
